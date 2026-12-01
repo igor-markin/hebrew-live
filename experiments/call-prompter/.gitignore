@@ -5,3 +5,4 @@ data/private/
 out/private/
 report-private.md
 *.log
+out/try_*
