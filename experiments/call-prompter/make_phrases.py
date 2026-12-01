@@ -29,7 +29,7 @@ for it in items:
     n, m = it["src"][1:].split("-")
     out.append(f"| {n} | {cell(it['ru']) if m == '1b' else ''} | {NAMES[m]} | {cell(it['he'])} | {cell(it['cyr'])} | {cell(it['vocalized'])} |")
 
-for ver, title in (("v2-free", "основной вариант (промпт v2)"), ("v2-schema", "промпт v2 с JSON-схемой"),
+for ver, title in (("v3-free", "основной вариант (промпт v3)"), ("v2-free", "промпт v2"), ("v2-schema", "промпт v2 с JSON-схемой"),
                    ("v1-free", "промпт v1"), ("v1-schema", "промпт v1 с JSON-схемой")):
     for g, gname in GOALS.items():
         rows = [it for it in items if it["src"].startswith(f"A-{ver}-{g}-")]
@@ -38,6 +38,6 @@ for ver, title in (("v2-free", "основной вариант (промпт v2
         out += ["", f"## Шаг A: {gname} — {title}", "",
                 "| № | Иврит | Кириллица | Перевод (Gemma) | Когда | С огласовкой |", "|---|---|---|---|---|---|"]
         for it in rows:
-            out.append(f"| {it['src'].rsplit('-', 1)[1]} | {cell(it['he'])} | {cell(it['cyr'])} | {cell(it['ru'])} | {cell(it['when'])} | {cell(it['vocalized'])} |")
+            out.append(f"| {it['src'].rsplit('-', 1)[1]}{' (добавил код)' if it.get('added') else ''} | {cell(it['he'])} | {cell(it['cyr'])} | {cell(it['ru'])} | {cell(it['when'])} | {cell(it['vocalized'])} |")
 open(HERE + "/phrases.md", "w").write("\n".join(out) + "\n")
 print(len(out))

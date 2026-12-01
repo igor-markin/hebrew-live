@@ -45,7 +45,7 @@ def collect():
         if k.startswith("_"):
             continue
         for j, x in enumerate(v["items"] or []):
-            items.append(dict(src=f"A-{k}-{j + 1}", he=x["he"], ru=x["ru"], when=x["when"]))
+            items.append(dict(src=f"A-{k}-{j + 1}", he=x["he"], ru=x["ru"], when=x["when"], added=x.get("added", False)))
     return items
 
 

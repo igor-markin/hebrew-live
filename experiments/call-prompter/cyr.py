@@ -5,11 +5,13 @@
 Конвертер детерминированный: только таблицы и правила, без модели.
 
 Правила записи:
-- /e/ без ударения: «е» после согласной, «э» в начале слова и после гласной; под ударением всегда «Э»;
+- /e/: «е» после согласной, «э» в начале слова и после гласной; под ударением то же заглавной: роцЕ, шЕва, Эфес;
 - в односложном слове ударение не показываем («тор», «шеш»);
 - ח, כ без дагеша и ה пишем «х»; א и ע не пишем; ה в конце слова без огласовки не пишем;
 - голая י (без огласовки) после хирика и внутри слова не читается, в конце слова и в אֵי… это «й» (правило Phonikud);
-- י с огласовкой — согласная «й»: שְׁתַּ֫יִם → штАйим, בַּ֫יִת → бАйит.
+- ַיִ (י с хириком после патаха/камаца) пишем «аи»: שְׁתַּ֫יִם → штАим, בַּ֫יִת → бАит; иначе י с огласовкой — «й»;
+- два шва подряд в начале слова (ошибка Phonikud: פְּרְטֵי) читаем как самый частый шаблон CəCaC: второе шва → «а» (пратЕй);
+- числа внутри фразы читаем словами в женском роде (так называют время): בַּ|-10 → бе-Эсер, 10:30 → Эсер вахЕци.
 """
 import re
 import unicodedata
@@ -60,7 +62,9 @@ def _has_full_vowel(marks):
 
 def word_to_cyr(word):
     """Одно огласованное слово (без пробелов) → кириллица с заглавной ударной гласной."""
-    word = unicodedata.normalize("NFC", word).replace("|", "")
+    word = unicodedata.normalize("NFC", word)
+    stem0 = len(_letters(word.rsplit("|", 1)[0])) if "|" in word else 0  # первая буква основы после приставки
+    word = word.replace("|", "")
     letters = _letters(word)
     if not letters:
         return word
@@ -73,6 +77,10 @@ def word_to_cyr(word):
         prev = letters[i - 1] if i else None
         last = i == n - 1
         v = _vowel_of(marks)
+        # два шва подряд в начале основы: פְּרְטֵי → пратЕй (первое немое, второе → «а»)
+        if (i == stem0 + 1 and not last and SHVA in marks and not _has_full_vowel(marks)
+                and SHVA in letters[stem0][1] and METEG not in letters[stem0][1] and not _has_full_vowel(letters[stem0][1])):
+            v = "а"
         # ו: холам-мале, шурук или согласная
         if ch == "ו":
             prev_bare = prev is None or not (prev[1] & (FULL_VOWELS | {SHVA}))
@@ -103,6 +111,9 @@ def word_to_cyr(word):
             continue
         if ch == "י":
             if marks - {STRESS, METEG, RAFE}:  # י с огласовкой (и со шва) — согласная
+                if v == "и" and prev is not None and prev[1] & {PATAH, QAMATS} and DAGESH not in marks:
+                    units.append((v, True, i))  # ַיִ: штАим, бАит, цохорАим
+                    continue
                 units.append(("й", False, i))
                 if v:
                     units.append((v, True, i))
@@ -158,7 +169,7 @@ def word_to_cyr(word):
     else:
         plain = [k for k in vowel_pos if k not in gnuva] or vowel_pos
         stressed = plain[-1]
-        # ַיִם / ַיִים (штАйим, шинАйим, цохорАйим): ударение всегда на «а»
+        # ַיִם / ַיִים (штАим, шинАим, цохорАим): ударение всегда на «а»
         tail = "".join(c for c in word if "\u05d0" <= c <= "\u05ea")
         if tail.endswith(("יים", "יִם")) or re.search("\u05b7[\u0591-\u05c7]*י\u05b4[\u0591-\u05c7]*י?[\u0591-\u05c7]*ם$", word):
             if len(plain) >= 2 and units[plain[-2]][0] == "а" and units[plain[-1]][0] == "и" and units[plain[-1]][2] == units[plain[-2]][2] + 1 \
@@ -170,7 +181,7 @@ def word_to_cyr(word):
             after_vowel = k == 0 or units[k - 1][1]
             t = "э" if after_vowel else "е"
         if is_v and k == stressed and len(vowel_pos) > 1:
-            t = "Э" if t in "еэ" else t.upper()
+            t = t.upper()  # е → Е, э → Э
         out.append(t)
     return "".join(out)
 
@@ -178,8 +189,53 @@ def word_to_cyr(word):
 def to_cyr(text):
     """Огласованный текст → кириллица. Не-ивритские куски (знаки, цифры, латиница, {ТЗ}) остаются как есть."""
     text = unicodedata.normalize("NFC", text).replace(MAQAF, "-")
+    # приставка прямо перед меткой: ב{ВРЕМЯ} → бе-{ВРЕМЯ}
+    text = re.sub(r"([בלוכמשה])[\u0591-\u05c7|]*-?(?=\{)", lambda m: _PREFIX[m.group(1)] + "-", text)
     parts = re.split(r"(\{[^}]*\})", text)  # метки {ТЗ}, {יום} оставляем как есть
-    return "".join(p if p.startswith("{") else HEB_WORD.sub(lambda m: word_to_cyr(m.group(0)), p) for p in parts)
+    return "".join(p if p.startswith("{") else HEB_WORD.sub(lambda m: word_to_cyr(m.group(0)), _numbers(p)) for p in parts)
+
+
+# ---------- числа внутри фразы ----------
+_NUM = r"(?:([בלוכמשה])[\u0591-\u05c7|]*-?)?(\d{1,2}:\d{2}|\d+)(?![\d:])"
+_PREFIX = {"ב": "бе", "ל": "ле", "ו": "ве", "מ": "ми", "ש": "ше", "כ": "ке", "ה": "ха"}
+UNITS_F = ["", "אַחַת", "שְׁתַּ֫יִם", "שָׁלוֹשׁ", "אַ֫רְבַּע", "חָמֵשׁ", "שֵׁשׁ", "שֶׁ֫בַע", "שְׁמ֫וֹנֶה", "תֵּ֫שַׁע"]
+TEENS_F = ["עֶ֫שֶׂר", "אַחַת עֶשְׂרֵה", "שְׁתֵּים עֶשְׂרֵה", "שְׁלוֹשׁ עֶשְׂרֵה", "אַרְבַּע עֶשְׂרֵה", "חֲמֵשׁ עֶשְׂרֵה",
+           "שֵׁשׁ עֶשְׂרֵה", "שְׁבַע עֶשְׂרֵה", "שְׁמ֫וֹנֶה עֶשְׂרֵה", "תְּשַׁע עֶשְׂרֵה"]
+TENS = ["", "", "עֶשְׂרִים", "שְׁלוֹשִׁים", "אַרְבָּעִים", "חֲמִשִּׁים", "שִׁשִּׁים", "שִׁבְעִים", "שְׁמוֹנִים", "תִּשְׁעִים"]
+AND = "וְֽ"
+
+
+def number_he(n):
+    """Целое 0–99 словами в женском роде (с огласовкой и ударением); больше 99 — цифрами по одной."""
+    if n == 0:
+        return DIGITS_HE[0]
+    if n < 10:
+        return UNITS_F[n]
+    if n < 20:
+        return TEENS_F[n - 10]
+    if n < 100:
+        t, u = divmod(n, 10)
+        return TENS[t] + (f" {AND}{UNITS_F[u]}" if u else "")
+    return " ".join(DIGITS_HE[int(d)] for d in str(n))
+
+
+def time_he(hh, mm):
+    """Время «10:30» → עֶשֶׂר וָחֵצִי; «:15» — וָרֶבַע; «:00» — только час."""
+    words = number_he(hh)
+    if mm == 30:
+        return words + " וָחֵ֫צִי"
+    if mm == 15:
+        return words + " וָרֶ֫בַע"
+    return words + (f" {AND}{number_he(mm)}" if mm else "")
+
+
+def _numbers(text):
+    def sub(m):
+        pre, num = m.group(1), m.group(2)
+        he = time_he(*map(int, num.split(":"))) if ":" in num else number_he(int(num))
+        ru = " ".join(word_to_cyr(w) for w in he.split())
+        return (_PREFIX[pre] + "-" if pre else "") + ru
+    return re.sub(_NUM, sub, text)
 
 
 # ---------- род говорящего ----------

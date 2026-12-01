@@ -85,6 +85,15 @@ def cards_table():
     return "\n".join(rows)
 
 
+def cards_v3():
+    rows = ["| № | Иврит | Кириллица | Перевод (Gemma) |", "|---|---|---|---|"]
+    for it in s4["items"]:
+        if it["src"].startswith("A-v3-free-dent-"):
+            n = it["src"].rsplit("-", 1)[1] + (" (добавил код)" if it.get("added") else "")
+            rows.append(f"| {n} | {it['he']} | {it['cyr']} | {it['ru']} |")
+    return "\n".join(rows)
+
+
 def utt_table(U, L, ru, M):
     rows = ["| id | Реплика (иврит) | Черновик 1B | Верные | e5-ru | minilm-ru | e5-ru-sym | Gemma |", "|---|---|---|---|---|---|---|---|"]
     for u in U:
@@ -113,7 +122,7 @@ def main():
         "{{STEP2_TABLE}}": step2_table(), "{{STEP3_SCORES}}": step3_scores(), "{{CARDS}}": cards_table(),
         "{{UTT_INVENTED}}": utt_table(J("data/utterances_invented.json"), J("data/labels.json"), s3["ru"], s3["methods"]),
         "{{BENCH}}": bench_line(), "{{STEP4_AGREE}}": f"{st4['agree_with_ipa']} из {st4['total']}",
-        "{{STEP4_N}}": str(st4["phrases"]),
+        "{{STEP4_N}}": str(st4["phrases"]), "{{CARDS_V3}}": cards_v3(),
     }
     for a, b in rep.items():
         tpl = tpl.replace(a, b)
