@@ -71,3 +71,51 @@ Without them the server still runs, with fewer rules. `TIRGUM_FOREIGN=0` turns t
 about 700 MB) off.
 
 Replay: `./venv/bin/python replay.py recordings/<name>.wav` prints the phrases and their lags (`--old` for the old logic).
+
+## Whisper's final pass (optional)
+
+With `TIRGUM_FINAL_ASR=whisper` every closed phrase is heard again by ivrit-ai whisper-large-v3-turbo on the Mac's GPU
+(`final_asr.py`, MLX) before its last `card` and its `final` go out. The zipformer stays for the live text and the
+drafts. Whisper's text and a new Bergamot translation replace the zipformer's when both checks pass:
+
+- the phrase has at least `TIRGUM_FINAL_MIN_SPEECH` (0.5) seconds of speech. Below that Whisper makes up words from a
+  breath («תודה רבה»);
+- Whisper's text is within `TIRGUM_FINAL_MAX_CER` (0.5, character error rate) of the zipformer's.
+
+Such events carry `"asr": "whisper"`. Clients that do not know the field ignore it. Each try goes to the session's
+`.jsonl` as `final_asr`: both texts, both translations, the CER, the milliseconds, and why Whisper's text was not taken
+(`short`, `far`, `same`, `empty`, `mt`, `error`).
+
+Whisper runs in its own process on its own Python, loaded once. All sessions share one queue, so the GPU hears one
+phrase at a time. The zipformer's text is the draft for speculative decoding: the result is the same as greedy decoding,
+only faster. Measured on a real call (Apple M5): 0.37–0.39 s a phrase (median), about 2.1 GB on the GPU and 2.5 GB in
+all. WER 2 % against 12 % without it.
+
+Setup, once (about 1.1 GB of packages and 1.6 GB of model):
+
+```sh
+cd core
+uv venv -p python3.12 mlx-venv && VIRTUAL_ENV=$PWD/mlx-venv uv pip install -r requirements-mlx.txt
+mlx-venv/bin/hf download mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx \
+    --revision 53ad8c6cd8b32eb0303f093a404ae13c1b1d567f --local-dir models/whisper-turbo-mlx
+```
+
+| Variable | Default | What |
+| --- | --- | --- |
+| `TIRGUM_FINAL_ASR` | off | `whisper` turns the final pass on |
+| `TIRGUM_FINAL_PY` | `core/mlx-venv/bin/python` | the Python with MLX (`requirements-mlx.txt`) |
+| `TIRGUM_FINAL_MODEL` | `core/models/whisper-turbo-mlx` | the model folder (or a Hugging Face repo id) |
+| `TIRGUM_FINAL_MIN_SPEECH` | `0.5` | seconds of speech a phrase needs to be heard again |
+| `TIRGUM_FINAL_MAX_CER` | `0.5` | how far Whisper's text may be from the zipformer's |
+| `TIRGUM_FINAL_MIN_FREE_MB` | `3000` | below this much free memory at start Whisper is not loaded |
+
+For the server started at login (launchd), put the variables into `core/server.env` (not committed), one per line,
+for example `TIRGUM_FINAL_ASR=whisper`. `run-server.sh` reads that file. Then restart the server with
+`launchctl kickstart -k gui/$(id -u)/com.markin.tirgum-core`.
+
+The server's log says `final asr on (…)` or `final asr off (why)`, and `/health` says it in `final_asr`. If the worker
+stops or does not answer in 15 s, the pass turns itself off until the server restarts, and the phrases keep the
+zipformer's text. To turn the pass off, remove the variable and restart the server.
+
+Replay: `TIRGUM_FINAL_ASR=whisper ./venv/bin/python replay.py recordings/<name>.wav` prints how many phrases took
+Whisper's text and how long it took.

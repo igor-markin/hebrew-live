@@ -1,0 +1,213 @@
+"""The final pass of a phrase with Whisper: a closed card's audio is heard again by ivrit-ai whisper-large-v3-turbo (MLX,
+on the Mac's GPU) and its text replaces the zipformer's when two checks pass.
+
+Why: on real calls most translation errors came from the streaming zipformer (names, rare words). On a real call of
+16.12 (20 phrases) Whisper turbo had 3 % WER against 12 % for the zipformer as heard live.
+
+How, measured on that call (Apple M5):
+- the encoder always reads a 30 s window (about 0.33 s whatever the phrase's length; a shorter window breaks this
+  model: repeated and made-up words), the decoder about 4 ms a token;
+- the zipformer's text is the draft for speculative decoding: tokens of the draft that follow the last two decoded
+  tokens are checked in one decoder pass and kept while they match greedy decoding, so the text is exactly the greedy
+  one; about 60 % of the tokens came from the draft, 0.37 s a phrase (median; 0.42 s at most) instead of 0.42 s;
+- the checks: less than `min_speech` seconds of speech (0.5) is not sent to Whisper (it makes up «תודה רבה» from
+  a breath), and a Whisper text farther than `max_cer` (0.5, character error rate) from the draft is not taken
+  (correct phrases of that call were at most 0.26 from the draft, made-up ones 0.57-1.0).
+
+Whisper runs in its own process on its own Python with MLX (`TIRGUM_FINAL_PY`, see README.md), loaded once; every
+session's phrases go through one queue (`FinalAsr.hear` holds a lock), so the GPU does one phrase at a time.
+
+As a worker (FinalAsr starts it):  python final_asr.py --worker MODEL_DIR
+  stdin : 4-byte little-endian length + JSON {"id":..., "n": samples, "draft": "..."} + n float32 samples (16 kHz)
+  stdout: {"t":"ready", "load_s":...} then one JSON line per request: {"id":..., "text":..., "ms":..., ...} or {"id":..., "err":...}
+"""
+import json, os, re, select, struct, subprocess, sys, threading, time, unicodedata
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RATE = 16000
+MODEL_REPO = "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx"
+DEFAULT_PY = os.path.join(HERE, "mlx-venv", "bin", "python")
+DEFAULT_MODEL = os.path.join(HERE, "models", "whisper-turbo-mlx")
+TIMEOUT_S = 15.0                    # one phrase; past this the worker is taken for stuck, stopped, and the pass is off
+
+
+# ------------------------------------------------------------------ the checks (plain Python, the server's side)
+_MARKS = re.compile(r"[^\w\s]|_")
+
+
+def norm(text):
+    """Letters and digits only, for comparing two hearings: no niqqud, punctuation or bidi marks."""
+    s = ''.join(ch for ch in unicodedata.normalize("NFD", text or "") if not unicodedata.combining(ch))
+    s = s.replace('‎', ' ').replace('‏', ' ').replace('‫', ' ').replace('‬', ' ')
+    return ' '.join(_MARKS.sub(' ', s).split())
+
+
+def cer(ref, hyp):
+    """Character error rate of `hyp` against `ref` (Levenshtein over characters / len(ref)); 1.0 when one is empty."""
+    a, b = norm(ref), norm(hyp)
+    if not a or not b: return 0.0 if a == b else 1.0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1] / len(a)
+
+
+def decide(draft, heard, max_cer):
+    """(take Whisper's text?, reason when not, cer)."""
+    if not norm(heard): return False, "empty", None
+    d = cer(draft, heard)
+    if d > max_cer: return False, "far", d
+    return True, "", d
+
+
+# ------------------------------------------------------------------ the client (the server's Python)
+class FinalAsr:
+    """The worker process and its queue. `hear(audio, draft)` -> {"text", "ms", ...}; raises when the worker is gone."""
+
+    def __init__(self, python=None, model=None, min_speech=None, max_cer=None, log=print):
+        self.python = python or os.environ.get("TIRGUM_FINAL_PY") or DEFAULT_PY
+        self.model = model or os.environ.get("TIRGUM_FINAL_MODEL") or DEFAULT_MODEL
+        self.min_speech = float(os.environ.get("TIRGUM_FINAL_MIN_SPEECH", "0.5")) if min_speech is None else min_speech
+        self.max_cer = float(os.environ.get("TIRGUM_FINAL_MAX_CER", "0.5")) if max_cer is None else max_cer
+        self.log = log; self.lock = threading.Lock(); self.n = 0; self.dead = ""
+        if not os.path.isfile(self.python): raise RuntimeError(f"no MLX Python at {self.python} (TIRGUM_FINAL_PY)")
+        err = open(os.path.join(HERE, "final_asr.log"), "a")
+        self.p = subprocess.Popen([self.python, "-I", os.path.abspath(__file__), "--worker", self.model], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=err, bufsize=0)
+        line = self._read_line(300.0)                    # loading and the warm-up
+        if not line or json.loads(line).get("t") != "ready":
+            self.close(); raise RuntimeError(f"the Whisper worker did not start (see final_asr.log): {line!r}")
+        self.load_s = json.loads(line).get("load_s")
+
+    def _read_line(self, timeout):
+        buf = b""; end = time.time() + timeout
+        while not buf.endswith(b"\n"):
+            left = end - time.time()
+            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]: return None
+            ch = self.p.stdout.read(1)
+            if not ch: return None
+            buf += ch
+        return buf.decode()
+
+    def hear(self, audio, draft=""):
+        asked = time.time()
+        with self.lock:
+            wait_ms = round((time.time() - asked) * 1000, 1)
+            if self.dead: raise RuntimeError(self.dead)
+            self.n += 1
+            x = np.ascontiguousarray(audio, np.float32)
+            head = json.dumps({"id": self.n, "n": len(x), "draft": draft or ""}, ensure_ascii=False).encode()
+            t0 = time.time()
+            try:
+                self.p.stdin.write(struct.pack("<I", len(head)) + head + x.tobytes()); self.p.stdin.flush()
+                line = self._read_line(TIMEOUT_S)
+            except (BrokenPipeError, OSError) as e:
+                line = None; self.dead = f"worker: {e}"
+            if line is None:
+                self.dead = self.dead or ("worker stopped" if self.p.poll() is not None else f"no answer in {TIMEOUT_S:.0f} s")
+                self.close(); raise RuntimeError(self.dead)
+            r = json.loads(line)
+            if "err" in r: raise RuntimeError(r["err"])
+            r["wall_ms"] = round((time.time() - t0) * 1000, 1); r["wait_ms"] = wait_ms
+            return r
+
+    def close(self):
+        try:
+            if self.p.poll() is None: self.p.kill()
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------------ the worker (its own Python, with MLX)
+def _engine(model_dir):
+    import mlx.core as mx
+    from mlx_whisper import load_models, whisper as W
+    from mlx_whisper.audio import log_mel_spectrogram, N_FRAMES, N_SAMPLES
+    from mlx_whisper.decoding import DecodingTask, DecodingOptions
+
+    def qkv(self, q, k, v, mask=None):
+        # mlx_whisper's causal mask assumes one new token after the cache; speculation feeds several at once
+        n_batch, n_ctx, n_state = q.shape; n_k = k.shape[1]
+        scale = (n_state // self.n_head) ** -0.25
+        q = q.reshape(*q.shape[:2], self.n_head, -1).transpose(0, 2, 1, 3) * scale
+        k = k.reshape(*k.shape[:2], self.n_head, -1).transpose(0, 2, 3, 1) * scale
+        v = v.reshape(*v.shape[:2], self.n_head, -1).transpose(0, 2, 1, 3)
+        qk = q @ k
+        if mask is not None: qk = qk + mask[n_k - n_ctx:n_k, :n_k]
+        w = mx.softmax(qk, axis=-1, precise=True)
+        return (w @ v).transpose(0, 2, 1, 3).reshape(n_batch, n_ctx, n_state), qk
+    W.MultiHeadAttention.qkv_attention = qkv
+
+    model = load_models.load_model(model_dir, dtype=mx.float16)
+    task = DecodingTask(model, DecodingOptions(language="he", task="transcribe", temperature=0.0, fp16=True, without_timestamps=False))
+    tok = task.tokenizer; eot = tok.eot; init = list(task.initial_tokens); sb = task.sample_begin
+    max_tokens = model.dims.n_text_ctx // 2
+
+    def next_token(prefix, row):
+        t = mx.array([prefix])
+        for f in task.logit_filters: row = f.apply(row, t)
+        return int(mx.argmax(row, axis=-1).item())
+
+    def run(audio, draft="", ngram=2, max_prop=16):
+        t0 = time.perf_counter()
+        x = np.zeros(N_SAMPLES, np.float32); x[:min(len(audio), N_SAMPLES)] = audio[:N_SAMPLES]   # the 30 s window, as trained
+        mel = log_mel_spectrogram(x, n_mels=model.dims.n_mels)[:N_FRAMES]
+        mx.eval(mel); tm = time.perf_counter()
+        xa = model.encoder(mel.astype(mx.float16)[None]); mx.eval(xa)
+        t1 = time.perf_counter()
+        dt = tok.encode(" " + draft.strip()) if draft and draft.strip() else []
+        toks = list(init); inp = toks; kv = None; n_prop = 0; steps = acc = prop = 0
+        while len(toks) - sb < max_tokens:
+            logits, kv, _ = model.decoder(mx.array([inp]), xa, kv_cache=kv); steps += 1
+            logits = logits.astype(mx.float32)[0]
+            keep = len(toks) - n_prop; k = 0; nxt = eot
+            for j in range(len(inp) - 1 - n_prop, len(inp)):     # row j predicts the token after toks[:keep + k]
+                g = next_token(toks[:keep + k], logits[j:j + 1])
+                if k < n_prop and g == toks[keep + k]: k += 1; continue
+                nxt = g; break
+            acc += k; prop += n_prop
+            if k < n_prop:                                       # the rejected proposals leave the tokens and the cache
+                cut = n_prop - k; toks = toks[:-cut]
+                kv = [((a[:, :-cut], b[:, :-cut]), c) for (a, b), c in kv]
+            if nxt == eot: break
+            toks.append(nxt); inp = [nxt]; n_prop = 0
+            if dt and len(toks) - sb + max_prop < max_tokens:   # prompt lookup: the last tokens found in the draft
+                tail = toks[-ngram:]
+                for i in range(len(dt) - ngram, -1, -1):
+                    if dt[i:i + ngram] == tail:
+                        p = dt[i + ngram:i + ngram + max_prop]
+                        if p: toks += p; inp = [nxt] + p; n_prop = len(p)
+                        break
+        t2 = time.perf_counter()
+        text = tok.decode([t for t in toks[sb:] if t < eot]).strip()
+        return {"text": text, "ms": round((t2 - t0) * 1000, 1), "mel_ms": round((tm - t0) * 1000, 1), "enc_ms": round((t1 - tm) * 1000, 1),
+                "dec_ms": round((t2 - t1) * 1000, 1), "tokens": len(toks) - sb, "steps": steps, "accepted": acc, "proposed": prop,
+                "peak_mb": round(mx.get_peak_memory() / 1048576)}
+    return run
+
+
+def worker(model_dir):
+    t = time.time()
+    run = _engine(model_dir)
+    for _ in range(2): run(np.zeros(RATE, np.float32) + np.float32(1e-4) * np.random.randn(RATE).astype(np.float32))
+    out = sys.stdout.buffer
+    out.write((json.dumps({"t": "ready", "load_s": round(time.time() - t, 1)}) + "\n").encode()); out.flush()
+    inp = sys.stdin.buffer
+    while True:
+        h = inp.read(4)
+        if len(h) < 4: return
+        head = json.loads(inp.read(struct.unpack("<I", h)[0]))
+        x = np.frombuffer(inp.read(head["n"] * 4), np.float32)
+        try: r = {"id": head["id"], **run(x, head.get("draft", ""))}
+        except Exception as e: r = {"id": head["id"], "err": f"{type(e).__name__}: {e}"[:300]}
+        out.write((json.dumps(r, ensure_ascii=False) + "\n").encode()); out.flush()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--worker": worker(sys.argv[2])
+    else: sys.exit(__doc__)

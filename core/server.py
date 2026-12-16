@@ -35,7 +35,10 @@ Translation: Firefox's translator (Bergamot, Mozilla's tiny he→en then en→ru
 number, menu, gender and dictionary rules (translator_text.py, terms.py, gender.py); TIRGUM_MT=nllb takes NLLB
 (CTranslate2) instead. Models are loaded once and shared by every session (one Hebrew recognizer, one translator); each
 session has its own recognizer stream and phrases. A phrase that looks Russian or English (foreign.py: Parakeet and
-word lists from setup-translator.sh; TIRGUM_FOREIGN=0 turns it off) is heard again and shown as said. Every session is recorded (16 kHz WAV + JSONL: the phrases, their
+word lists from setup-translator.sh; TIRGUM_FOREIGN=0 turns it off) is heard again and shown as said. With
+TIRGUM_FINAL_ASR=whisper every closed phrase is heard again by Whisper turbo (final_asr.py, its own process on the GPU, one
+queue for all sessions) before its last `card` and its `final`; its text and translation replace the zipformer's when the
+checks pass, and such events carry "asr": "whisper" (new, optional). Every session is recorded (16 kHz WAV + JSONL: the phrases, their
 calls and final passes) under recordings/, which is never committed.
 
 Access: only requests that Tailscale Serve marks with a Tailscale-User-Login listed in TIRGUM_ALLOW
@@ -50,11 +53,13 @@ from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import xl_worker  # noqa: E402  (shares the recognizer settings, MT and the pause detector with the panel)
-import clause_mt, foreign, phrases, terms  # noqa: E402
+import clause_mt, final_asr, foreign, phrases, terms  # noqa: E402
 
 PORT = int(os.environ.get("TIRGUM_PORT", "8770"))
 MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
 MIN_FREE_MB = int(os.environ.get("TIRGUM_MIN_FREE_MB", "600"))     # refuse a new session below this much free memory
+FINAL_ASR = os.environ.get("TIRGUM_FINAL_ASR", "").strip().lower()   # "whisper": Whisper's final pass (final_asr.py); off by default
+FINAL_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MIN_FREE_MB", "3000"))   # Whisper turbo takes about 2.5 GB
 REC_DIR = os.path.join(HERE, "recordings")
 RATE = 16000
 
@@ -83,6 +88,7 @@ class Models:
     """Loaded once, in the background, so the server answers (with "loading") right after start."""
     def __init__(self):
         self.ready = threading.Event(); self.err = ""; self.rec = None; self.translator = None; self.mt_name = ""; self.foreign = None
+        self.final = None; self.final_info = "off"
         self.asr_lock = threading.Lock(); self.mt_lock = threading.Lock()
         threading.Thread(target=self.load, daemon=True).start()
 
@@ -105,11 +111,28 @@ class Models:
             lex = foreign.Lexicon.load() if os.environ.get("TIRGUM_FOREIGN", "1") != "0" else None
             if lex and os.path.isdir(os.path.join(xl_worker.M, "parakeet")):
                 self.foreign = foreign.Check(xl_worker.ru_recognizer(), lex, threading.Lock())
+            self.load_final()
             print(f"models ready in {time.time() - t:.1f}s, MT {self.mt_name}, dictionary {dictionary.info()}, "
-                  f"foreign check {'on' if self.foreign else 'off'}", flush=True)
+                  f"foreign check {'on' if self.foreign else 'off'}, final asr {self.final_info}", flush=True)
             self.ready.set()
         except Exception as e:
             self.err = str(e); print(f"models failed: {e}", flush=True)
+
+
+    def load_final(self):
+        """Whisper's final pass, only with TIRGUM_FINAL_ASR=whisper and enough free memory; without it the server works as before."""
+        if FINAL_ASR in ("", "0", "off", "none"): return
+        if FINAL_ASR != "whisper":
+            self.final_info = f"off (TIRGUM_FINAL_ASR={FINAL_ASR!r}: only 'whisper' is known)"; return
+        free = free_mb()
+        if free is not None and free < FINAL_MIN_FREE_MB:
+            self.final_info = f"off ({free} MB free < {FINAL_MIN_FREE_MB})"; return
+        try:
+            self.final = final_asr.FinalAsr()
+            self.final_info = (f"on (whisper {os.path.basename(self.final.model.rstrip('/'))}, loaded in {self.final.load_s}s, "
+                               f"min speech {self.final.min_speech}s, max cer {self.final.max_cer})")
+        except Exception as e:
+            self.final = None; self.final_info = f"off ({e})"
 
 
 MODELS = None
@@ -127,9 +150,10 @@ class Session:
         base = os.path.join(REC_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{re.sub(r'[^A-Za-z0-9_-]', '', device)[:24] or 'dev'}-{sid}")
         self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
         self.log = open(base + ".jsonl", "w", encoding="utf-8")
-        self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name)
+        self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name,
+                  final_asr="whisper" if MODELS.final is not None and not MODELS.final.dead else None)
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
-                                 foreign=MODELS.foreign)
+                                 foreign=MODELS.foreign, final=MODELS.final)
 
     def note(self, **d):
         d.setdefault("ts", time.time()); self.log.write(json.dumps(d, ensure_ascii=False) + "\n"); self.log.flush()
@@ -223,7 +247,9 @@ def make_gate(dev):
 
     def gate(conn, req):
         if req.path == "/health":
-            body = json.dumps({"ok": MODELS.ready.is_set(), "err": MODELS.err, "sessions": len(SESSIONS), "free_mb": free_mb()})
+            fin = MODELS.final
+            body = json.dumps({"ok": MODELS.ready.is_set(), "err": MODELS.err, "sessions": len(SESSIONS), "free_mb": free_mb(),
+                               "final_asr": ("whisper" if not fin.dead else f"failed: {fin.dead}") if fin is not None else MODELS.final_info})
             return conn.respond(http.HTTPStatus.OK, body + "\n")
         if req.path != "/ws":
             return conn.respond(http.HTTPStatus.NOT_FOUND, "not found\n")

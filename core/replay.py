@@ -6,6 +6,8 @@ lag (from the end of its last word to its Russian) and a summary.
   ./venv/bin/python replay.py some.wav [more.wav …] [--mt bergamot|nllb] [--json out.jsonl] [--old]
 
 --old plays the WAV through the server's previous logic (one phrase per pause, NLLB), for a before/after comparison.
+With TIRGUM_FINAL_ASR=whisper (as for the server) every closed phrase is heard again by Whisper (final_asr.py); the
+summary then says how many phrases took Whisper's text and why the others did not.
 Nothing is written next to the WAV; --json writes the phrases where it is told to.
 """
 import argparse, json, os, sys, threading, time, wave
@@ -33,6 +35,7 @@ class SimClock:
 
 
 FOREIGN = None
+FINAL = None
 
 
 def make_foreign():
@@ -58,7 +61,7 @@ def replay_new(path, rec, translator, out):
 
     def emit(ev):
         if ev["t"] == "final": finals.append(ev)
-    p = phrases.Phrases(rec, lock, translator, emit, lambda **d: out.append(d), mode="call", wall=clock, foreign=FOREIGN)
+    p = phrases.Phrases(rec, lock, translator, emit, lambda **d: out.append(d), mode="call", wall=clock, foreign=FOREIGN, final=FINAL)
     x = load16k(path)
     for i in range(0, len(x), 1600):
         clock.start((i + len(x[i:i + 1600])) / 16000)
@@ -114,6 +117,11 @@ def main():
     a = ap.parse_args()
     global FOREIGN
     if not a.old and not a.no_foreign: FOREIGN = make_foreign()
+    global FINAL
+    if not a.old and os.environ.get("TIRGUM_FINAL_ASR", "").strip().lower() == "whisper":
+        import final_asr
+        FINAL = final_asr.FinalAsr(); print(f"final asr: whisper, loaded in {FINAL.load_s}s")
+    tries = []
     import xl_worker, phrases
     rec = xl_worker.he_recognizer() if a.old else phrases.recognizer()
     tr = None if a.old else make_translator(a.mt)
@@ -127,14 +135,25 @@ def main():
         print(f"== {os.path.basename(path)}: {len(finals)} phrases, computed in {took:.1f}s")
         for d in log:
             if d.get("t") == "append_chunk" and d.get("added"): word_lags += d.get("lags", [])
+            if d.get("t") == "final_asr": tries.append(d)
         for f in finals: word_lags += f.get("word_lags", [])
         for f in finals:
             lag = f["t_ru"] - f["t_voice_end"]; lags.append(lag)
             print(f"[{f['id']}] +{lag:.2f}s {f.get('reason') or ''} {f.get('state') or ''}\n  {f['he']}\n  {f['ru']}")
             if out: out.write(json.dumps({"wav": os.path.basename(path), **f}, ensure_ascii=False) + "\n")
+        if out:
+            for d in log:
+                if d.get("t") == "final_asr": out.write(json.dumps({"wav": os.path.basename(path), **d}, ensure_ascii=False) + "\n")
     if lags:
         s = sorted(lags)
         print(f"lag from the last word to the Russian: median {s[len(s) // 2]:.2f}s, p90 {s[int(len(s) * .9)]:.2f}s, max {s[-1]:.2f}s, {len(s)} phrases")
+    if tries:
+        used = [d for d in tries if d.get("used")]; ms = sorted(d["ms"] for d in tries if d.get("ms") is not None)
+        why = {}
+        for d in tries:
+            if not d.get("used"): why[d.get("rejected")] = why.get(d.get("rejected"), 0) + 1
+        print(f"whisper: {len(used)} of {len(tries)} phrases took its text; kept the zipformer's: {why or 'none'}"
+              + (f"; {ms[len(ms) // 2]:.0f} ms a phrase (median), {ms[-1]:.0f} ms at most" if ms else ""))
     if word_lags:
         s = sorted(word_lags)
         print(f"lag of each word's first Russian (draft or final): median {s[len(s) // 2]:.2f}s, p90 {s[int(len(s) * .9)]:.2f}s, {len(s)} words")

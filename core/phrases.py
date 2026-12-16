@@ -9,12 +9,19 @@ import bisect, os, time
 
 import numpy as np
 
-import append_live, clause_mt, foreign, live_text as lt, xl_worker
+import append_live, clause_mt, final_asr, foreign, live_text as lt, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
 ME = "m"                                                        # LiveSettings.me: the owner, the one the call is translated to
-BUF_S = 40                                                      # seconds of audio kept for the language check
+# Whisper's audio for a card (_span_audio), tried on replays of 16.12: it starts no earlier than SPAN_AFTER_PREV from the
+# previous card's last word (a little before it: a word's time is when the recognizer wrote it, about its end), and ends
+# SPAN_CUT after its own last word when speech went on (a card cut at a clause or by length), and no later than SPAN_NEXT
+# after the next card's first word began. Wider spans let Whisper hear the neighbours' words twice.
+SPAN_AFTER_PREV = -.15
+SPAN_CUT = .1
+SPAN_NEXT = .2
+BUF_S = 40                                                      # seconds of audio kept for the language check and Whisper
 
 
 def recognizer():
@@ -27,9 +34,11 @@ class Phrases:
     """`emit(event)` gets the client's JSON events; `note(**fields)` writes the session log. `rec`: the shared recognizer,
     `asr_lock` guards it; `translator`: the shared clause_mt.Translator. `wall()` is the clock events are stamped with."""
 
-    def __init__(self, rec, asr_lock, translator, emit, note, mode="call", wall=time.time, foreign=None):
+    def __init__(self, rec, asr_lock, translator, emit, note, mode="call", wall=time.time, foreign=None, final=None):
         self.rec, self.asr_lock, self.emit, self.note, self.wall = rec, asr_lock, emit, note, wall
         self.translator = translator; self.foreign = foreign          # foreign.Check, or None
+        self.final = final                                            # final_asr.FinalAsr (Whisper's final pass), or None
+        self.card_ends = {}                                           # closed card id -> its last word's end (audio s)
         self.buf = np.zeros(0, np.float32); self.buf_start = 0.0      # the last BUF_S seconds of audio, for the language check
         self.mode = mode
         self.stream = rec.create_stream(); self.stream_start = 0.0
@@ -79,7 +88,7 @@ class Phrases:
         rec = self.rec
         self.samples += len(y)
         audio_s = self.samples / RATE
-        if self.foreign is not None:
+        if self.foreign is not None or self.final is not None:
             self.buf = np.concatenate([self.buf, y])
             if len(self.buf) > BUF_S * RATE * 1.5:
                 cut = len(self.buf) - BUF_S * RATE; self.buf = self.buf[cut:]; self.buf_start += cut / RATE
@@ -160,13 +169,75 @@ class Phrases:
     def _on_partial(self, _text):
         self._send_partial()
 
+    def _span_audio(self, c):
+        """The card's audio for Whisper: as the language check takes it (from 0.3 s before its first word to 0.3 s after
+        its last), but not into the words of the card before it, nor of the next one when speech went on (a card cut at a
+        clause or by length): Whisper would hear them twice."""
+        before = [e for i, e in self.card_ends.items() if i < c.id]
+        a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3, max(before) + SPAN_AFTER_PREV if before else 0.0)
+        b = c.last_end() + (SPAN_CUT if c.reason in ("clause", "length") else .3)
+        nxt = self.live.card
+        if nxt is not None and nxt is not c and nxt.words: b = min(b, max(c.last_end(), nxt.start - append_live.FIRST_WORD + SPAN_NEXT))
+        return a, b, self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
+
+    def _hear_again(self, c):
+        """Whisper's final pass (final_asr.py): the closed card's audio heard again; its text and a new translation replace
+        the zipformer's when there was enough speech and the two hearings are close. Every try is logged (final_asr)."""
+        c.heard = None
+        he = c.hebrew_text()
+        if c.lang != "he" or not lt.has_words(he): return
+        f = self.final; a, b, audio = self._span_audio(c)
+        voiced = self.voiced_seconds(a, b)
+        log = dict(t="final_asr", card=c.id, he_zipformer=he, voiced_s=round(voiced, 2), audio_s=[round(a, 2), round(b, 2)])
+        if voiced < f.min_speech or len(audio) < RATE // 4:
+            self.note(**log, used=False, rejected="short"); return
+        try: r = f.hear(audio, he)
+        except Exception as e:
+            self.note(**log, used=False, rejected="error", err=str(e)[:200]); return
+        heard = r["text"]
+        log.update(he_whisper=heard, ms=r.get("wall_ms"), wait_ms=r.get("wait_ms"), enc_ms=r.get("enc_ms"), dec_ms=r.get("dec_ms"),
+                   draft_tokens=[r.get("accepted"), r.get("tokens")])
+        ok, why, d = final_asr.decide(he, heard, f.max_cer)
+        log["cer"] = None if d is None else round(d, 3)
+        if ok and final_asr.norm(heard) == final_asr.norm(he): ok, why = False, "same"
+        ru = ""
+        if ok:
+            ru = self._translate_heard(c, heard)
+            if not ru: ok, why = False, "mt"
+        self.note(**log, used=ok, rejected=why or None, ru_zipformer=c.russian_text(), ru_whisper=ru or None)
+        if ok: c.heard = heard; c.refined = ru
+
+    def _translate_heard(self, c, text):
+        """The whole phrase as Whisper heard it, translated as the final pass translates a card (append_live._refine)."""
+        text = lt.heard_fix(lt.greeting_comma(text))
+        pause = not lt.SENTENCE.search(text)
+        if pause:
+            n = len(lt.words_of(text))
+            r = self.mt.generate(text, "", [], close=False, max_new=lt.new_words_cap(n), why="final-asr", final=True)
+        else:
+            r = self.mt.generate(text, "", [], close=True, why="final-asr", final=True)
+        if r.stop not in ("end", "sentence", "frontier") or not r.words: return ""
+        out = ' '.join(r.words)
+        if append_live.WEEKDAYS: out = weekday_guard.fix(text, out)[0]
+        out = ' '.join(lt.balance_quotes(out.split(' ')))
+        if pause and r.end_mark is not None and not lt.SENTENCE.search(out): out += r.end_mark
+        if not lt.says_something(out) or lt.has_hebrew(out): return ""
+        return out
+
     def _on_card(self, c):
-        he = c.hebrew_text(); ru = c.russian_text()
+        if c.closed and c.id not in self.card_ends:
+            self.card_ends[c.id] = c.last_end()
+            if len(self.card_ends) > 8: self.card_ends.pop(min(self.card_ends))
+        if self.final is not None and c.settled and not c.sent_final and not hasattr(c, "heard"):
+            self._hear_again(c)                       # before the card's last `card` and its `final`: they carry this text
+        he = getattr(c, "heard", None) or c.hebrew_text(); ru = c.russian_text()
         state = (he, ru, c.closed, c.final_state)
         if self.last_cards.get(c.id) != state:
             self.last_cards[c.id] = state
-            self.emit({"t": "card", "id": c.id, "he": he, "ru": ru, "closed": c.closed, "final": c.settled,
-                       "reason": c.reason, "state": c.final_state})
+            ev = {"t": "card", "id": c.id, "he": he, "ru": ru, "closed": c.closed, "final": c.settled,
+                  "reason": c.reason, "state": c.final_state}
+            if getattr(c, "heard", None): ev["asr"] = "whisper"
+            self.emit(ev)
         if c.settled and not c.sent_final:
             c.sent_final = True; self.last_cards.pop(c.id, None)
             span = (c.start - append_live.FIRST_WORD - .3, c.last_end() + .3)
@@ -178,5 +249,6 @@ class Phrases:
                 ev = {"t": "final", "id": c.id, "he": he, "ru": ru, "t_voice_end": self.wall_at(c.last_end()), "t_ru": self.wall(),
                       "reason": c.reason, "state": c.final_state, "audio_s": [round(c.start - append_live.FIRST_WORD, 2), round(c.last_end(), 2)]}
                 if lines: ev["foreign"] = lines
+                if getattr(c, "heard", None): ev["asr"] = "whisper"
                 self.note(**ev); self.emit(ev)
         self._send_partial()
