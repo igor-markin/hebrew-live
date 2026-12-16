@@ -14,6 +14,12 @@ A phrase is Russian or English when such pieces cover CARD_SHARE of its time (th
 is then the Russian as heard, or the English translated. Otherwise the Hebrew is translated and the foreign pieces
 follow it as «(по-русски: …)», «(по-английски: … → …)».
 
+A phrase whose Hebrew scores below NOT_HEBREW is not Hebrew whatever the pieces cover (*3555, 16.12: an Arabic and
+Russian prompt scored 0.23 and its Russian covered 0.49; the Hebrew recognizer's text translated as nonsense came first,
+«Чтобы объединить их в Лорате аль-Арабия…»): the translation of that text is not shown, only what was heard in Russian or
+English, after OTHER when the pieces cover less than CARD_SHARE, or OTHER alone when nothing was heard. On the 80
+phrases of 16.12 the real Hebrew ones scored 0.5 and up, the foreign ones 0.0–0.36.
+
 The word lists (the most frequent words of each language, FrequencyWords by Hermit Dave, CC BY-SA 4.0) are Hebrew Live
 for Android's assets/lex/{he,ru,en}.txt, read from TIRGUM_LEX (default core/lex/, not in the repository:
 setup-translator.sh). Without them the check is off.
@@ -27,6 +33,9 @@ MIN_WORDS = 3
 MIN_KNOWN = 0.7
 HEBREW_BELOW = 0.8
 CARD_SHARE = 0.5
+NOT_HEBREW = 0.4
+MENU_HEBREW = 0.6    # below this a phrase is not taken for a Hebrew menu item waiting for its button (append_live)
+OTHER = "[другой язык]"
 PREFIXES = "ובלמהשכ"
 WORD = re.compile(r"[\p{L}\p{Nd}]+(?:['’][\p{L}]+)?")
 CYRILLIC = re.compile("[а-яёА-ЯЁ]")
@@ -103,11 +112,32 @@ def speech(tokens, times, offset, lexicon):
     return [tuple(x) for x in out]
 
 
+def not_hebrew(lexicon, hebrew):
+    """Whether the Hebrew recognizer's text is too far from Hebrew to be translated (MIN_WORDS words at least)."""
+    ws = [w for w in WORD.findall(hebrew) if not w.isdigit()]
+    return len(ws) >= MIN_WORDS and lexicon.hebrew(hebrew) < NOT_HEBREW
+
+
+def shown(ru, lines, share, foreign_only):
+    """The Russian of a phrase with its Russian and English pieces (`lines`, as phrases.Phrases builds them)."""
+    if not lines: return OTHER if foreign_only else ru
+    heard = ' '.join(l["ru"] for l in lines)
+    if share >= CARD_SHARE: return heard
+    if foreign_only: return f"{OTHER} {heard}"
+    said = {"ru": "по-русски", "en": "по-английски"}
+    return ru + ' ' + ' '.join(f"({said[l['lang']]}: {l['text']}" + (f" → {l['ru']})" if l["lang"] == "en" else ")") for l in lines)
+
+
 class Check:
     """The English/Russian recognizer and the word lists, shared by the sessions (`lock` guards the recognizer)."""
 
     def __init__(self, recognizer, lexicon, lock):
         self.rec, self.lexicon, self.lock = recognizer, lexicon, lock
+
+    def not_menu(self, hebrew):
+        """Too little Hebrew for a menu item: such a phrase does not wait for «אנא הקישו N» (16.12: a Russian prompt that
+        waited took the next button's words, and its longer audio no longer gave the Russian)."""
+        return self.lexicon.hebrew(hebrew) < MENU_HEBREW
 
     def suspect(self, hebrew):
         return len(WORD.findall(hebrew)) < 2 or self.lexicon.hebrew(hebrew) < HEBREW_BELOW

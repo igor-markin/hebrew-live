@@ -79,6 +79,12 @@ Without them the server still runs, with fewer rules. `TIRGUM_FOREIGN=0` turns t
 about 700 MB) off.
 
 Replay: `./venv/bin/python replay.py recordings/<name>.wav` prints the phrases and their lags (`--old` for the old logic).
+Tests (synthetic text only): `./venv/bin/python -m unittest test_ivr_menu`.
+
+Phone menus: a button («אנא הקישו 6», «הקישו כוכבית 1») ends the card of the item it belongs to. An item that ends with a
+full stop before its button (a card after a button card, with no «press» of its own) waits up to 3 s for the next word:
+«please» or «press» goes on in it, anything else starts a new card. A phrase whose Hebrew is too far from Hebrew
+(`foreign.NOT_HEBREW`) shows only what was heard in Russian or English, or «[другой язык]».
 
 ## Whisper's final pass (optional)
 

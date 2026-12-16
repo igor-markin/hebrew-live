@@ -36,6 +36,8 @@ FINAL_TRIES = 6
 HOLD_MAX = 4.0
 RECENT = 40
 FIRST_WORD = .8      # a card starts where its first word ends: the word itself began about this long before
+AWAIT = 3.0          # how long a menu item ended by a full stop waits for its «אנא הקישו N» (seconds after its last word)
+MENU_RECENT = 3      # a card is in a menu when one of this many cards before it ended with a button
 
 # LiveSettings of 0.35.0
 DEADLINE = 3.0
@@ -65,6 +67,7 @@ class Card:
         self.tried = None; self.end_mark = None
         self.closing = False; self.closed = False; self.reason = None
         self.button = False; self.held = False; self.closing_at = None
+        self.awaits = None   # "button": a menu item's «אנא הקישו N» may still come; "digit": the digit after «כוכבית»
         self.lang = "he"
         self.sent_final = False
 
@@ -107,6 +110,7 @@ class AppendLive:
         self.lags = collections.deque(maxlen=50)
         self.running = False
         self.waiting = lambda c, upto: False     # the language check of the phone: not on the server
+        self.not_menu = lambda text: False       # foreign.Check.not_menu: a phrase too far from Hebrew to be a menu item
 
     # ---- the recognizer stream ----
     def collect(self, tokens, timestamps, stream_start, decoded, final=False, reason=None, pause=False):
@@ -173,6 +177,11 @@ class AppendLive:
         t = self.now(); touched = []
         for word in ws:
             o = self.card
+            if o is not None and o.awaits and not o.closing:
+                if menu_words.lead(word.text) if o.awaits == "button" else menu_words.digit_word(word.text):
+                    o.awaits = None; o.held = False                     # the button of this item: the same card
+                else:
+                    o.awaits = None; self._release(o, "sentence")
             if o is not None and o.held and not o.closing and word.end - o.words[-1].end > self.join:
                 self._release(o, "silence")
             if self.card is None or self.card.closing:
@@ -182,9 +191,15 @@ class AppendLive:
             c = self.card
             word.shown = t; c.words.append(word); c.held = False
             if c not in touched: touched.append(c)
-            c.button = menu_words.ENABLED and menu_words.button([w.text for w in c.words])
-            if c.button or lt.SENTENCE.search(word.text):
+            said = [w.text for w in c.words]
+            c.button = menu_words.ENABLED and (menu_words.button(said) or menu_words.button_alone(said))
+            if c.button and menu_words.star_open(said):
+                self._await(c, "digit")
+            elif c.button:
                 c.closing = True; c.reason = "sentence"
+            elif lt.SENTENCE.search(word.text):
+                if self._in_menu(c): self._await(c, "button")
+                else: c.closing = True; c.reason = "sentence"
             elif c.lang == "he":
                 s = c.speech_seconds()
                 if s >= SPLIT_MAX or s >= SPLIT_AT and lt.CLAUSE.search(word.text) and not self._menu_item(c):
@@ -198,12 +213,32 @@ class AppendLive:
         c = self.card
         if c is None or c.closed or not c.words: return
         c.words[-1].text += mark
-        if lt.SENTENCE.search(mark) and not c.closing:
-            c.closing = True; c.reason = "sentence"
+        if c.awaits == "digit" and not c.closing:
+            c.awaits = None; self._release(c, "sentence")              # «הקישו כוכבית.»: the star alone
+        elif lt.SENTENCE.search(mark) and not c.closing and not c.awaits:
+            if self._in_menu(c): self._await(c, "button")
+            else: c.closing = True; c.reason = "sentence"
         self._publish(c)
+
+    def _in_menu(self, c):
+        """A sentence of a menu that has not said its button yet: «…, לצורך הזמנת רופא לביקור בית.» and then «אנא הקישו 6»
+        (*3555, 16.12: the number went to the next item's card, «Нажмите 6. Покупать страховку за рубежом…»)."""
+        if not menu_words.ENABLED or c.lang != "he" or c.button: return False
+        said = [w.text for w in c.words]
+        # a number last is most likely its button heard as other words («ענק איש הוא 2.»): nothing to wait for
+        if menu_words.has_press(said) or menu_words.number(said[-1]) or self.not_menu(c.hebrew_text()): return False
+        before = [x for x in self.recent if x is not c][-MENU_RECENT:]
+        return any(x.button for x in before)
+
+    def _await(self, c, kind):
+        """The card stays open for the next word: it goes on only when that word belongs to this button."""
+        c.awaits = kind; c.held = True
+        self.trace("append_awaits", {"card": c.id, "kind": kind})
 
     def _chunk(self, final, reason, pause):
         c = self.card
+        if final and c is not None and not c.closing and c.awaits:
+            c.awaits = None; c.closing = True; c.reason = "sentence"     # a pause: no button came
         if final and c is not None and not c.closing:
             long_ = c.speech_seconds() >= SPLIT_AT
             if pause and reason == "silence" and self.join > 0 and c.words and not long_:
@@ -217,6 +252,8 @@ class AppendLive:
 
     def _expire(self):
         c = self.card
+        if c is not None and c.awaits and not c.closing and c.words and self.now() - c.words[-1].end >= AWAIT:
+            c.awaits = None; self._release(c, "sentence")
         if c is not None and c.held and not c.closing and c.words and self.now() - c.words[-1].end >= self.join + HOLD_LAG:
             self._release(c, "silence")
 
