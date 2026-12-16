@@ -25,6 +25,10 @@ echo "you@example.com" > allow.txt                  # Tailscale logins allowed i
 ./run-server.sh                                     # caffeinate -s + tailscale serve --https=8770 (tailnet only)
 ```
 
+Autostart: `./install-autostart.sh` installs a launchd LaunchAgent (`com.markin.tirgum-core`) that starts
+`run-server.sh` at login and restarts it if it stops (log: `~/Library/Logs/tirgum-core.log`);
+`./install-autostart.sh --remove` takes it away.
+
 - Access: only through Tailscale Serve, only logins listed in `allow.txt` or `TIRGUM_ALLOW` (the
   `Tailscale-User-Login` header). The server listens on 127.0.0.1 only. Funnel is never used.
 - Several devices at once: the models are loaded once; each connection has its own recognizer stream. A new
