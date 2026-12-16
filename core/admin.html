@@ -351,6 +351,12 @@ async function openCall(name) {
   };
   box.querySelectorAll("[data-seek]").forEach((b) => b.onclick = () => { const p = $("#player"); if (p) { p.currentTime = +b.dataset.seek; p.play(); } });
 }
+// A phrase's Russian and English pieces (phrases.py: [{lang, text, ru, audio_s}]); older calls may hold a string.
+const SAID = {ru: "по-русски", en: "по-английски"};
+function foreignText(f) {
+  if (!Array.isArray(f)) return typeof f === "string" ? f : "";
+  return f.map((l) => (SAID[l.lang] || l.lang || "?") + ": " + (l.text || "") + (l.lang !== "ru" && l.ru ? " → " + l.ru : "")).join("; ");
+}
 function phrase(x) {
   const w = x.whisper, a = x.audio_s && x.audio_s[0] != null ? x.audio_s[0] : null;
   let wb = "";
@@ -361,7 +367,7 @@ function phrase(x) {
       <div class="small muted">Whisper${w.cer != null ? " (отличие " + Math.round(w.cer * 100) + " %)" : ""}${w.ms ? ", " + Math.round(w.ms) + " мс" : ""}${w.voiced_s != null ? ", речи " + w.voiced_s + " с" : ""}:</div>
       <div class="he" lang="he">${esc(w.he_whisper || "—")}</div><div class="ru">${esc(w.ru_whisper || "—")}</div>${w.err ? `<div class="small">${badge("bad", "✖", w.err)}</div>` : ""}</details>` : "";
   return `<div class="ph"><div class="meta"><b>#${x.id}</b>${a != null ? `<button class="link" data-seek="${Math.max(0, a - 0.3)}">▶ ${clock(a)}</button>` : ""}
-      <span>${esc(REASON[x.reason] || x.reason || "")}</span>${x.state ? "<span>· " + esc(STATE[x.state] || x.state) + "</span>" : ""}${x.foreign ? "<span>· " + esc(x.foreign) + "</span>" : ""} ${wb}</div>
+      <span>${esc(REASON[x.reason] || x.reason || "")}</span>${x.state ? "<span>· " + esc(STATE[x.state] || x.state) + "</span>" : ""}${x.foreign ? "<span>· " + esc(foreignText(x.foreign)) + "</span>" : ""} ${wb}</div>
     <div class="he" lang="he">${esc(x.he)}</div><div class="ru" lang="ru">${esc(x.ru)}</div>${det}</div>`;
 }
 function event(e) {
