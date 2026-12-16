@@ -59,10 +59,12 @@ class Translator:
 
 
 class ClauseMt:
-    def __init__(self, translator, trace=None, genders=lambda: (None, None, False), on_speaker=lambda g: None):
+    def __init__(self, translator, trace=None, genders=lambda: (None, None, False), on_speaker=lambda g: None,
+                 speaker_pinned=lambda: False):
         self.tr = translator; self.trace = trace or (lambda d: None)
         self.genders = genders          # () -> (speaker, addressee, one_to_one)
         self.on_speaker = on_speaker
+        self.speaker_pinned = speaker_pinned    # () -> True when the speaker's gender was set by hand: it wins over the Hebrew
         self.cancelled = lambda: False
         self.covered = 0; self.produced = ""     # BergamotEngine.chunk's memory of the open sentence
 
@@ -121,7 +123,7 @@ class ClauseMt:
         if heard: self.on_speaker(heard)
         g_speaker, g_addressee, one_to_one = self.genders()
         to_whom = gender.addressee(text)
-        spk = heard or g_speaker; adr = to_whom or g_addressee
+        spk = g_speaker if g_speaker and self.speaker_pinned() else heard or g_speaker; adr = to_whom or g_addressee
         singular = to_whom in ('m', 'f') or one_to_one and to_whom is None and not gender.plural(text)
         shown = words_of(forced)
         fixed = gender.fix(shown + r.words, spk, adr, singular)[len(shown):]

@@ -37,9 +37,10 @@ class Phrases:
         self.samples = 0; self.arrivals = []; self.arrival_t = []     # audio seconds at each chunk's end -> when it came
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
         self.clock = None
-        self.other = None                                             # the other side's gender as heard
+        self.other = None                                             # the other side's gender as heard, or as the client set it
+        self.other_pinned = False                                     # set by the client (the 👩/👨 button): the Hebrew guess keeps off
         self.mt = clause_mt.ClauseMt(translator, trace=lambda d: self._trace(d.get("ev", "mt"), d),
-                                     genders=self._genders, on_speaker=self._speaker)
+                                     genders=self._genders, on_speaker=self._speaker, speaker_pinned=self._pinned)
         # join 0: a pause closes the card at once. The phone holds a card open for a word within 0.5 s of its last one
         # (PAUSE_JOIN) for up to 3 s; after a pause of 0.8 s such a word cannot come, and in the replays of 16.12 (6
         # recordings, 78 cards) a held card never went on: holding only delayed 16 finals by 3 s.
@@ -71,7 +72,18 @@ class Phrases:
         return (self.other, ME, True) if self.mode == "call" else (None, None, False)
 
     def _speaker(self, g):
-        if self.other is None: self.other = g
+        if self.other is None and not self.other_pinned: self.other = g
+
+    def _pinned(self):
+        return self.other_pinned and self.mode == "call"
+
+    def set_other(self, g, why="client"):
+        """The other side's gender from the client: "m" or "f" pins it for the next translations (the Hebrew guess no longer
+        changes it), None goes back to the guess. Cards already translated stay as they are."""
+        g = g if g in ("m", "f") else None
+        was = self.other
+        self.other, self.other_pinned = g, g is not None
+        self.note(t="other_gender", other=g, was=was, why=why)
 
     # ---- audio ----
     def audio(self, y):

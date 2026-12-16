@@ -5,7 +5,8 @@ Clients connect to ws://127.0.0.1:8770/ws through Tailscale Serve (https on the 
 
 client -> server
   binary frame : PCM signed 16-bit little-endian, 16 kHz, mono (any length; 100 ms is typical)
-  text frame   : {"t":"hello", "device":"pixel", "mode":"call"|"meeting"}   (first, optional)
+  text frame   : {"t":"hello", "device":"pixel", "mode":"call"|"meeting", "other_gender":"m"|"f"|null}   (first, optional)
+                 {"t":"gender", "other":"m"|"f"|null}                        (any time, optional)
                  {"t":"ping", "c":<client ms>}                               (echoed back as pong)
 server -> client (JSON text frames)
   {"t":"ready", "session":id, "mt_device":...}     models loaded, audio is welcome
@@ -27,6 +28,13 @@ Hebrew comes word by word; a phrase (card) ends at a sentence end, at a pause, a
 translated again at clause ends and when its first untranslated word has waited 3 s (the draft, in `partial` and
 `card`); a closed phrase gets its final translation and one `final`. A client that knows only `partial` (the Hebrew)
 and `final` (one line each) keeps working: `ru` in partial and the `card` events are new and may be ignored.
+
+The other side's gender (new, optional): in a call the Russian of «я» and of the past tense follows the gender of
+the one speaking. By default the server guesses it from the Hebrew («אני מתקשרת») and keeps its first guess. A client
+can set it with "other_gender" in hello or with a `gender` frame: "m" or "f" pins it for the next translations (the
+Hebrew guess no longer changes it, and it wins over a phrase's own Hebrew form); null goes back to the guess. Phrases
+already translated are not translated again. Each change is logged in the session's JSONL. A client that sends
+nothing gets the guess, as before.
 
 `reason`: why the phrase closed ("sentence", "silence", "pause", "clause", "length", "stopped"); `state`: its final pass
 ("same", "replaced", "kept", "skipped"). `t_voice_end`: when the audio of its last word reached the Mac.
@@ -120,7 +128,7 @@ IDS = itertools.count(1)
 
 class Session:
     """One client: its recognizer stream, phrases (phrases.Phrases) and recording."""
-    def __init__(self, sid, device, mode, send):
+    def __init__(self, sid, device, mode, send, other=None):
         self.sid, self.device, self.mode, self.send = sid, device, mode, send
         self.t0 = time.time(); self.samples = 0; self.out = []
         os.makedirs(REC_DIR, exist_ok=True)
@@ -130,6 +138,7 @@ class Session:
         self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name)
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
                                  foreign=MODELS.foreign)
+        if other is not None: self.ph.set_other(other, "start")
 
     def note(self, **d):
         d.setdefault("ts", time.time()); self.log.write(json.dumps(d, ensure_ascii=False) + "\n"); self.log.flush()
@@ -172,6 +181,7 @@ async def handler(ws):
 
     device, mode = ws.request.headers.get("X-Tirgum-Device", "client"), "call"
     sess = None; loop = asyncio.get_running_loop(); pending = collections.deque(); busy = False
+    other = None                                    # the other side's gender as the client set it ("m", "f" or None)
 
     async def heartbeat():
         while True:
@@ -194,7 +204,7 @@ async def handler(ws):
         async for msg in ws:
             if isinstance(msg, (bytes, bytearray)):
                 if sess is None:
-                    sess = Session(sid, device, mode, send_json); SESSIONS[sid] = sess
+                    sess = Session(sid, device, mode, send_json, other); SESSIONS[sid] = sess
                     print(f"session {sid} {device} {mode} start", flush=True)
                 pending.append(bytes(msg[: len(msg) // 2 * 2]))
                 if not busy:
@@ -205,7 +215,11 @@ async def handler(ws):
             if d.get("t") == "ping": await send_json({"t": "pong", "c": d.get("c")})
             elif d.get("t") == "hello":
                 device = str(d.get("device", device))[:40]; mode = d.get("mode", mode) if d.get("mode") in ("call", "meeting") else mode
+                if "other_gender" in d: other = d["other_gender"] if d["other_gender"] in ("m", "f") else None
                 await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt_name})
+            elif d.get("t") == "gender":
+                other = d.get("other") if d.get("other") in ("m", "f") else None
+                if sess is not None: sess.ph.set_other(other)
     except websockets.ConnectionClosed:
         pass
     finally:
