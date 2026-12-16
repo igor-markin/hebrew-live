@@ -9,7 +9,7 @@ import bisect, os, time
 
 import numpy as np
 
-import append_live, clause_mt, final_asr, foreign, live_text as lt, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -221,6 +221,7 @@ class Phrases:
     def _translate_heard(self, c, text):
         """The whole phrase as Whisper heard it, translated as the final pass translates a card (append_live._refine)."""
         text = lt.heard_fix(lt.greeting_comma(text))
+        if menu_words.ENABLED: text = menu_words.fix(text)                # Whisper mishears «אנא הקישו» too (16.12)
         pause = not lt.SENTENCE.search(text)
         if pause:
             n = len(lt.words_of(text))
