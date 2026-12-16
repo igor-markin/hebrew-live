@@ -162,4 +162,4 @@ only, with JSON and the page's per-process token (`X-Tirgum-Csrf`); cross-site r
 `TIRGUM_LOG` (default `~/Library/Logs/tirgum-core.log`) is the log the page shows; `TIRGUM_LAUNCHD_LABEL` (default
 `com.markin.tirgum-core`) is the launchd job it restarts and stops.
 
-Tests (synthetic files only): `python3 -m unittest tests/test_core_admin.py` from the repository root.
+Tests (synthetic files only): `./venv/bin/python -m unittest test_admin` from `core/`.

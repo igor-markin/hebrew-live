@@ -1,7 +1,10 @@
-"""core/admin.py: server.env editing, the allowlist and CSRF checks, recordings (synthetic files only)."""
+"""core/admin.py: server.env editing, the allowlist and CSRF checks, recordings (synthetic files only).
+
+  ./venv/bin/python -m unittest test_admin
+"""
 import asyncio, json, logging, os, socket, sys, tempfile, threading, time, types, unittest, wave
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "core"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import admin  # noqa: E402
 
 LOGIN = "owner@example.com"
