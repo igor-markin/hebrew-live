@@ -12,13 +12,31 @@ server -> client (JSON text frames)
   {"t":"busy", "msg":...}                           no room for one more session (memory or the session limit)
   {"t":"hb", "ts":epoch}                            once a second: the Mac is alive
   {"t":"pong", "c":<client ms>}
-  {"t":"partial", "he":...}                         the Hebrew heard so far ("" clears it)
-  {"t":"final", "id":n, "he":..., "ru":..., "t_voice_end":epoch, "t_ru":epoch}
+  {"t":"partial", "he":..., "ru":...}               the open phrase: its Hebrew heard so far ("" clears it) and its
+                                                    draft translation (new in 0.2: "ru"; may be "")
+  {"t":"final", "id":n, "he":..., "ru":..., "t_voice_end":epoch, "t_ru":epoch, "reason":..., "state":..., "audio_s":[a, b]}
+                                                    a phrase is over: shown once, as a line, never changed after
+  {"t":"card", "id":n, "he":..., "ru":..., "closed":bool, "final":bool, "reason":..., "state":...}
+                                                    (new, optional) the phrase `id` as it is now, every time its Hebrew
+                                                    or its translation changes; "final": true comes with its `final`
   {"t":"err", "msg":...}
 
-Models are loaded once and shared by every session (one Hebrew recognizer, one NLLB translator); each session has
-its own recognizer stream. Every session is recorded (16 kHz WAV + JSONL transcript) under recordings/, which is
-never committed.
+Phrases (phrases.py, append_live.py): the logic of Hebrew Live for Android 0.35.0's live screen, moved to the Mac. The
+Hebrew comes word by word; a phrase (card) ends at a sentence end, at a pause, at a comma after 5 s of speech, or at
+8 s anyway, so long speech without pauses is cut into phrases of 5–8 s. While a phrase grows its open sentence is
+translated again at clause ends and when its first untranslated word has waited 3 s (the draft, in `partial` and
+`card`); a closed phrase gets its final translation and one `final`. A client that knows only `partial` (the Hebrew)
+and `final` (one line each) keeps working: `ru` in partial and the `card` events are new and may be ignored.
+
+`reason`: why the phrase closed ("sentence", "silence", "pause", "clause", "length", "stopped"); `state`: its final pass
+("same", "replaced", "kept", "skipped"). `t_voice_end`: when the audio of its last word reached the Mac.
+
+Translation: Firefox's translator (Bergamot, Mozilla's tiny he→en then en→ru, mt_bergamot.py), with the phone's
+number, menu, gender and dictionary rules (translator_text.py, terms.py, gender.py); TIRGUM_MT=nllb takes NLLB
+(CTranslate2) instead. Models are loaded once and shared by every session (one Hebrew recognizer, one translator); each
+session has its own recognizer stream and phrases. A phrase that looks Russian or English (foreign.py: Parakeet and
+word lists from setup-translator.sh; TIRGUM_FOREIGN=0 turns it off) is heard again and shown as said. Every session is recorded (16 kHz WAV + JSONL: the phrases, their
+calls and final passes) under recordings/, which is never committed.
 
 Access: only requests that Tailscale Serve marks with a Tailscale-User-Login listed in TIRGUM_ALLOW
 (comma-separated) or in allow.txt next to this file. `--dev` also lets in requests without the header (tests on
@@ -32,6 +50,7 @@ from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import xl_worker  # noqa: E402  (shares the recognizer settings, MT and the pause detector with the panel)
+import clause_mt, foreign, phrases, terms  # noqa: E402
 
 PORT = int(os.environ.get("TIRGUM_PORT", "8770"))
 MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
@@ -63,22 +82,34 @@ def free_mb():
 class Models:
     """Loaded once, in the background, so the server answers (with "loading") right after start."""
     def __init__(self):
-        self.ready = threading.Event(); self.err = ""; self.rec = None; self.mt = None
+        self.ready = threading.Event(); self.err = ""; self.rec = None; self.translator = None; self.mt_name = ""; self.foreign = None
         self.asr_lock = threading.Lock(); self.mt_lock = threading.Lock()
         threading.Thread(target=self.load, daemon=True).start()
 
     def load(self):
         try:
             t = time.time()
-            self.rec = xl_worker.he_recognizer(); self.mt = xl_worker.MT()
-            print(f"models ready in {time.time() - t:.1f}s, MT on {self.mt.device}", flush=True)
+            self.rec = phrases.recognizer()
+            dictionary = terms.Terms.load()
+            want = os.environ.get("TIRGUM_MT", "bergamot")
+            import mt_bergamot
+            if want == "bergamot" and mt_bergamot.available():
+                engine = mt_bergamot.Bergamot().translate_batch; self.mt_name = "bergamot"
+            else:
+                if want == "bergamot": print("bergamot not found (libbergamot_c.dylib, models/bergamot): NLLB", flush=True)
+                nllb = xl_worker.MT(); self.mt_name = f"nllb-{nllb.device}"
+
+                def engine(texts, src, dst):
+                    with self.mt_lock: return [nllb(x, src, dst) for x in texts]
+            self.translator = clause_mt.Translator(engine, dictionary, self.mt_name)
+            lex = foreign.Lexicon.load() if os.environ.get("TIRGUM_FOREIGN", "1") != "0" else None
+            if lex and os.path.isdir(os.path.join(xl_worker.M, "parakeet")):
+                self.foreign = foreign.Check(xl_worker.ru_recognizer(), lex, threading.Lock())
+            print(f"models ready in {time.time() - t:.1f}s, MT {self.mt_name}, dictionary {dictionary.info()}, "
+                  f"foreign check {'on' if self.foreign else 'off'}", flush=True)
             self.ready.set()
         except Exception as e:
             self.err = str(e); print(f"models failed: {e}", flush=True)
-
-    def translate(self, he):
-        with self.mt_lock:
-            return self.mt(he, "he", "ru")
 
 
 MODELS = None
@@ -88,56 +119,32 @@ IDS = itertools.count(1)
 
 
 class Session:
-    """One client: its own recognizer stream, pause detector, recording; the same logic as the panel's direction A."""
+    """One client: its recognizer stream, phrases (phrases.Phrases) and recording."""
     def __init__(self, sid, device, mode, send):
         self.sid, self.device, self.mode, self.send = sid, device, mode, send
-        self.s = MODELS.rec.create_stream(); self.pz = xl_worker.Pause(); self.last = ""; self.n = 0
-        self.t0 = time.time(); self.samples = 0
+        self.t0 = time.time(); self.samples = 0; self.out = []
         os.makedirs(REC_DIR, exist_ok=True)
         base = os.path.join(REC_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{re.sub(r'[^A-Za-z0-9_-]', '', device)[:24] or 'dev'}-{sid}")
         self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
         self.log = open(base + ".jsonl", "w", encoding="utf-8")
-        self.note(t="start", device=device, mode=mode)
+        self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name)
+        self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
+                                 foreign=MODELS.foreign)
 
     def note(self, **d):
         d.setdefault("ts", time.time()); self.log.write(json.dumps(d, ensure_ascii=False) + "\n"); self.log.flush()
 
     def audio(self, pcm):
-        """Runs in the pool (never two at once for one session): recognize, return events to send."""
+        """Runs in the pool (never two at once for one session): recognize, translate, return events to send."""
         self.wav.writeframes(pcm); self.samples += len(pcm) // 2
-        y = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0
-        rec, out = MODELS.rec, []
-        self.pz.step(y, time.time())
-        with MODELS.asr_lock:
-            self.s.accept_waveform(RATE, y)
-            while rec.is_ready(self.s): rec.decode_stream(self.s)
-            txt = rec.get_result(self.s).strip()
-        if txt != self.last:
-            self.last = txt; out.append({"t": "partial", "he": txt})
-        if self.pz.ended():                         # pause: flush the 1.28 s chunk now (as the panel does)
-            with MODELS.asr_lock:
-                self.s.accept_waveform(RATE, np.zeros(int(1.3 * RATE), np.float32))
-                while rec.is_ready(self.s): rec.decode_stream(self.s)
-                final = rec.get_result(self.s).strip(); self.s = rec.create_stream()
-            out += self.finalize(final); self.last = ""; self.pz.spoke = False
-        elif rec.is_endpoint(self.s):
-            if self.pz.spoke: out += self.finalize(txt)
-            else:
-                self.pz.voiced_s = 0.0
-                if self.last: out.append({"t": "partial", "he": ""})
-            with MODELS.asr_lock: rec.reset(self.s)
-            self.last = ""; self.pz.spoke = False
+        self.ph.audio(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0)
+        out, self.out[:] = list(self.out), []
         return out
 
-    def finalize(self, he):
-        enough, self.pz.voiced_s = self.pz.voiced_s >= xl_worker.MIN_SPEECH_S, 0.0
-        out = [{"t": "partial", "he": ""}]
-        if he and enough:
-            self.n += 1; t_voice = self.pz.t_voice
-            ru = MODELS.translate(he)
-            ev = {"t": "final", "id": self.n, "he": he, "ru": ru, "t_voice_end": t_voice, "t_ru": time.time()}
-            self.note(**ev); out.append(ev)
-        return out
+    def finish(self):
+        """The client went: the open phrase gets its last call (logged, nobody to send it to)."""
+        try: self.ph.finish()
+        except Exception as e: self.note(t="err", msg=f"finish: {e}")
 
     def close(self):
         self.note(t="stop", audio_s=self.samples / RATE)
@@ -198,7 +205,7 @@ async def handler(ws):
             if d.get("t") == "ping": await send_json({"t": "pong", "c": d.get("c")})
             elif d.get("t") == "hello":
                 device = str(d.get("device", device))[:40]; mode = d.get("mode", mode) if d.get("mode") in ("call", "meeting") else mode
-                await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt.device})
+                await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt_name})
     except websockets.ConnectionClosed:
         pass
     finally:
@@ -206,6 +213,7 @@ async def handler(ws):
         if sess is not None:
             SESSIONS.pop(sid, None)
             while busy: await asyncio.sleep(0.05)
+            await loop.run_in_executor(POOL, sess.finish)
             sess.close(); print(f"session {sid} stop, {sess.samples / RATE:.0f}s audio", flush=True)
 
 

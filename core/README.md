@@ -8,18 +8,26 @@ Hebrew → Russian on my own devices: phone and Mac, no cloud. Everything is com
 | `panel3.py` | The call panel (web UI on http://127.0.0.1:8766): call audio routes, AEC, noise suppression, recordings, translation in both directions |
 | `xl_worker.py` | Recognition (ivrit-ai zipformer, sherpa-onnx) and translation (NLLB, CTranslate2) for the panel |
 | `server.py` | Stage 1 server: phones send audio, get text back (protocol in the file's docstring) |
+| `phrases.py` | One session's phrases: recognizer stream, pauses, cards, drafts and finals, Russian/English check |
+| `append_live.py`, `clause_mt.py`, `live_text.py` | Phrase cutting and translation by clauses, ported from Hebrew Live for Android 0.35 (`AppendLive`, `ClauseMt`, `LiveText`) |
+| `translator_text.py`, `menu_words.py`, `number_guard.py`, `weekday_guard.py`, `gender.py`, `terms.py` | The phone's rules around the translator: numbers, menus, weekdays, gender, shared terms and the dictionary |
+| `mt_bergamot.py`, `bergamot/` | Firefox's translator (Bergamot) through a small C shim; `setup-translator.sh` builds it and fetches the models |
+| `foreign.py` | Hears a phrase again with Parakeet when it looks Russian or English |
+| `replay.py` | Replays recordings offline through the new and the old logic and prints the lags |
 | `test_client.py` | Sends a WAV to the server as a phone would |
 | `blue_tts.py` | Hebrew TTS in my voice (runs in a separate Python, `$BLUE_PY`) |
 | `webaec.py`, `resamp.py`, `dfn_worker.py`, `biquad.c` | AEC/APM, resampling, DeepFilterNet worker, hum notch |
 
 Not in the repository (see `.gitignore`): `models/`, `voices/` (my voice clone), `presets/`, recordings and every WAV
-(other people's speech never goes into a public repository or a shared test set), `settings.json`, `allow.txt`.
+(other people's speech never goes into a public repository or a shared test set), `settings.json`, `allow.txt`, and
+the private data below.
 
 ## Server
 
 ```sh
 cd core
 python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
+./setup-translator.sh                               # Bergamot engine + models + word lists (needs cmake, ninja)
 cc -O3 -shared -o libbiquad.dylib biquad.c          # for the panel
 echo "you@example.com" > allow.txt                  # Tailscale logins allowed in
 ./run-server.sh                                     # caffeinate -s + tailscale serve --https=8770 (tailnet only)
@@ -36,3 +44,26 @@ echo "you@example.com" > allow.txt                  # Tailscale logins allowed i
 - The Mac sleeps with the lid closed whatever `caffeinate` does; `pmset disablesleep` is not used.
 
 Check: `./venv/bin/python test_client.py some-hebrew.wav` (with `server.py --dev` for a local test without Serve).
+
+## Phrases and translation
+
+The phone's logic (Hebrew Live for Android 0.35) runs here: a phrase is cut at a sentence end, a pause
+(`TIRGUM_PAUSE`, 0.8 s) or, in long speech without pauses, at a clause boundary after 5 s (8 s at most); each open phrase
+gets a draft translation in `partial.ru` and in `card` events, and its final pass when it closes. Old clients see the
+same `partial`/`final` events as before.
+
+Translator: Bergamot (Mozilla tiny he→en + en→ru), about 15 ms a phrase (median, one thread) and 60 MB of memory,
+against about 400 ms and 1.4 GB for NLLB 1.3B; `TIRGUM_MT=nllb` switches back. Measured on replays of real calls; a
+4B LLM (MiLMMT, MLX) translated clean sentences best but took about 500 ms and 2.2 GB and invents text on noisy
+recognition, so it is not used.
+
+Private data, never committed, loaded from local paths:
+
+- `TIRGUM_VOCABULARY` (default `vocabulary.json`): the shared dictionary, the same JSON as Hebrew Live's;
+- `TIRGUM_CORE` (default `tirgum-core/`): `terms.tsv` of the shared terms;
+- `TIRGUM_LEX` (default `lex/`): word lists for the Russian/English check (`setup-translator.sh` fetches them).
+
+Without them the server still runs, with fewer rules. `TIRGUM_FOREIGN=0` turns the Russian/English check (Parakeet,
+about 700 MB) off.
+
+Replay: `./venv/bin/python replay.py recordings/<name>.wav` prints the phrases and their lags (`--old` for the old logic).

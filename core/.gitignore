@@ -14,3 +14,9 @@ settings*.json
 allow.txt
 libbiquad.dylib
 __pycache__/
+# the shared dictionary and the owner's word list hold names (family names): read from outside the repository
+vocabulary*.json
+tirgum-core/
+# the translator engine built on this Mac (bergamot/CMakeLists.txt)
+*.dylib
+lex/

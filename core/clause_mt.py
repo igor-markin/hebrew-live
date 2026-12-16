@@ -1,0 +1,151 @@
+"""Translation of a growing sentence for the append-only screen: a port of Hebrew Live for Android's live/ClauseMt.kt and
+BergamotEngine.chunk / translateText (0.35.0).
+
+`Translator` is shared by every session (one engine, models loaded once): it turns one Hebrew text into Russian with the
+app's pre- and post-processing: numbers and menus said in words as digits (translator_text.hebrew), the dictionary of
+terms as marks (terms), Bergamot he→en→ru, then translator_text.russian.
+
+`ClauseMt` is per session: it remembers how far the open sentence was translated (as BergamotEngine does on the phone,
+where there is one session), the genders of the call, and gives the screen the new words of each call.
+Stops: 'end' (the sentence is translated to its end), 'frontier' (up to `upto`), 'cap' (cut at `max_new`), 'error',
+'cancel'.
+"""
+import time
+
+import regex as re
+
+import gender, live_text as lt, translator_text as tt
+
+GENDER = True          # LiveSettings.gender
+# Words a piece of a sentence often starts with, lowercased when they continue it.
+COMMON_STARTS = set("Если И А Но Что Потому Когда Чтобы Или Так Это Как Где Который Которая Которые Которое Мы Вы Ты Он Она Они Там "
+                    "Тогда Поэтому Даже Только Еще Ещё Уже Для В На С По От До Из К У О За Не Нет Да Все Всё Потом После Перед "
+                    "Между Через Без При".split())
+
+
+class Result:
+    def __init__(self, words, stop, end_mark=None, tokens=0):
+        self.words, self.stop, self.end_mark, self.tokens = list(words), stop, end_mark, tokens
+
+
+def words_of(text):
+    return [w for w in re.split(r'\s+', text) if w]
+
+
+class Translator:
+    """The engine and the dictionary, shared by all sessions. `engine(texts, src, dst)` translates a batch."""
+
+    def __init__(self, engine, terms, name="bergamot"):
+        self.engine, self.terms, self.name = engine, terms, name
+        self.last_ms = 0.0; self.terms_lost = False
+
+    def translate_text(self, text, src="he", dst="ru"):
+        if src == dst: return text
+        if not text.strip(): return ""
+        t0 = time.time()
+        source = tt.hebrew(text) if src == "he" else text
+        marked, ru = self.terms.mark(source) if (src == "he" and dst == "ru" and self.terms) else (source, [])
+        out = self.engine([marked], src, dst)[0].strip()
+        self.terms_lost = False
+        if ru:
+            back = self.terms.unmark(out, ru)
+            if back is None:
+                out = self.engine([source], src, dst)[0].strip(); self.terms_lost = True
+            else:
+                out = back
+        if dst == "ru": out = tt.russian(out)
+        self.last_ms = (time.time() - t0) * 1000
+        return out
+
+
+class ClauseMt:
+    def __init__(self, translator, trace=None, genders=lambda: (None, None, False), on_speaker=lambda g: None):
+        self.tr = translator; self.trace = trace or (lambda d: None)
+        self.genders = genders          # () -> (speaker, addressee, one_to_one)
+        self.on_speaker = on_speaker
+        self.cancelled = lambda: False
+        self.covered = 0; self.produced = ""     # BergamotEngine.chunk's memory of the open sentence
+
+    # ---- BergamotEngine.chunk ----
+    def _chunk(self, text, forced, close, upto, src, dst):
+        ws = text.split(' '); ws = [w for w in ws if w]
+        n = len(ws) if close else max(0, min(upto if upto is not None else len(ws), len(ws)))
+        if not forced:
+            self.covered = 0; self.produced = ""
+        elif forced.strip() != self.produced.strip():
+            # a translation this engine did not write (dictated digits): the rest after its words
+            al = self.tr.translate_text(' '.join(ws[:n]), src, dst)
+            drop = len(words_of(forced))
+            rest = self._keep_open(' '.join(words_of(al)[drop:]), close, ws, n)
+            self.covered = n; self.produced = (forced + ' ' + rest).strip()
+            return rest
+        if n <= self.covered: return ""
+        piece = ' '.join(ws[self.covered:n])
+        out = self.tr.translate_text(piece, src, dst)
+        if self.covered > 0: out = self._lower_first(out)
+        out = self._keep_open(out, close, ws, n)
+        self.covered = n; self.produced = (forced + ' ' + out).strip()
+        return out
+
+    @staticmethod
+    def _keep_open(out, close, ws, n):
+        """Within a sentence the model's own full stop of a piece is not the speaker's: dropped unless the source has one."""
+        if close or n == 0: return out
+        ends = bool(ws[n - 1]) and ws[n - 1][-1] in '.?!'
+        return out[:-1] if not ends and out.endswith('.') else out
+
+    @staticmethod
+    def _lower_first(s):
+        if len(s) < 2 or not s[0].isupper() or not s[1].islower(): return s
+        first = s.split(' ', 1)[0]
+        return s[0].lower() + s[1:] if first.rstrip(',.') in COMMON_STARTS else s
+
+    # ---- ClauseMt ----
+    def generate(self, text, forced, pairs=(), close=False, max_new=None, why="", upto=None, src="he", final=False):
+        if src != "he": return self._run(text, forced, close, max_new, why, upto, src, "ru", final)
+        digits = lt.dictated_digits(text)
+        if digits is not None:
+            shown = words_of(forced); al = words_of(digits)
+            bare = lambda w: w.strip(''.join(c for c in w if not c.isalnum()))
+            if len(shown) <= len(al) and [bare(w) for w in al[:len(shown)]] == [bare(w) for w in shown]:
+                self.trace({"ev": "digits", "he": text, "out": digits, "why": why})
+                return Result(al[len(shown):], "end")
+        r = self._run(text, forced, close, max_new, why, upto, "he", "ru", final)
+        greeted = lt.greeting_words(text, r.words)
+        if greeted is not r.words: r = Result(greeted, r.stop, r.end_mark, r.tokens)
+        return self._gendered(text, forced, r, why)
+
+    def _gendered(self, text, forced, r, why):
+        if not GENDER or not r.words: return r
+        heard = gender.speaker(text)
+        if heard: self.on_speaker(heard)
+        g_speaker, g_addressee, one_to_one = self.genders()
+        to_whom = gender.addressee(text)
+        spk = heard or g_speaker; adr = to_whom or g_addressee
+        singular = to_whom in ('m', 'f') or one_to_one and to_whom is None and not gender.plural(text)
+        shown = words_of(forced)
+        fixed = gender.fix(shown + r.words, spk, adr, singular)[len(shown):]
+        if fixed == r.words: return r
+        self.trace({"ev": "gender", "why": why, "he": text, "was": ' '.join(r.words), "now": ' '.join(fixed),
+                    "speaker": spk, "addressee": adr, "singular": singular})
+        return Result(fixed, r.stop, r.end_mark, r.tokens)
+
+    def translate_sentence(self, text, src="he", dst="ru"):
+        """One whole sentence (the final text)."""
+        if src == "he" and dst == "ru": return self.generate(text, "", close=True, why="transcript", final=True)
+        return self._run(text, "", True, None, "transcript", None, src, dst, True)
+
+    def _run(self, text, forced, close, max_new, why, upto, src, dst, final=False):
+        t0 = time.time()
+        if self.cancelled(): return Result([], "cancel")
+        try:
+            out = self._chunk(text, forced, close, upto, src, dst)
+        except Exception as e:
+            self.trace({"ev": "mt_error", "error": str(e)[:200]}); out = None
+        if out is None: r = Result([], "error")
+        elif close or upto is None: r = Result(words_of(out), "end")
+        else: r = Result(words_of(out), "frontier")
+        if max_new is not None and len(r.words) > max_new: r = Result(r.words[:max_new], "cap")
+        self.trace({"ev": "mt", "why": why, "close": close, "he": text, "forced": forced, "out": out, "stop": r.stop, "upto": upto,
+                    "max_new": max_new, "final": final, "ms": round((time.time() - t0) * 1000, 1), "terms_lost": self.tr.terms_lost})
+        return r
