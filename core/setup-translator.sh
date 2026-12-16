@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 TRANSLATIONS_COMMIT=69c16b73f5e907466799d79e14b8df2241479c41
-MOBILE_COMMIT=1b8ddaa72011e2f3949fce22080e9551dccd33c1                      # igor-markin/tirgum-live-android, 0.36.0: assets/lex
+MOBILE_COMMIT=1b8ddaa72011e2f3949fce22080e9551dccd33c1                      # igor-markin/tirgum-live-mobile, 0.36.0: assets/lex
 CDN=https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models
 BUILD=${TIRGUM_BUILD:-$HOME/.cache/tirgum-core-build}
 
@@ -45,6 +45,6 @@ EOF
 mkdir -p lex
 for l in he ru en; do
     [ -s "lex/$l.txt" ] || curl -fsSL -o "lex/$l.txt" \
-        "https://raw.githubusercontent.com/igor-markin/tirgum-live-android/$MOBILE_COMMIT/app/src/main/assets/lex/$l.txt"
+        "https://raw.githubusercontent.com/igor-markin/tirgum-live-mobile/$MOBILE_COMMIT/app/src/main/assets/lex/$l.txt"
 done
 ./venv/bin/python -c "import mt_bergamot as m; print(m.Bergamot()('שלום וברוכים הבאים'))"
