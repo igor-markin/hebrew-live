@@ -73,7 +73,7 @@ A clean install on a second Mac remains a release gate.
 | Original code license | **Passed** | Owner confirmed licensing authority and selected Apache-2.0; canonical `LICENSE` and SPDX package metadata are included in all artifacts. |
 
 The standalone repository is
-[github.com/igor-markin/hebrew-live](https://github.com/igor-markin/hebrew-live), which
+[github.com/igor-markin/tirgum-live](https://github.com/igor-markin/tirgum-live), which
 publishes the reviewed source independently from its former private monorepository.
 The standalone CI uses GitHub's current `macos-14` arm64 label and asserts
 `uname -m=arm64`; the label is listed in the official

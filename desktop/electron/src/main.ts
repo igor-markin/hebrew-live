@@ -22,7 +22,7 @@ import { quitSituation, type BackendState } from "./lifecycle.js";
 import { navigateBackend } from "./backendNavigation.js";
 
 const APP_DATA_FOLDER = "Hebrew Live CLI";
-const GITHUB_URL = "https://github.com/igor-markin/hebrew-live";
+const GITHUB_URL = "https://github.com/igor-markin/tirgum-live";
 
 function bundledProofHome(): string | undefined {
   if (!app.isPackaged) return undefined;

@@ -16,8 +16,8 @@ test("English interface and Russian translation remain independent", () => {
 });
 
 test("external and backend URLs are strictly constrained", () => {
-  assert.equal(allowedExternalUrl("https://github.com/igor-markin/hebrew-live")?.hostname, "github.com");
-  assert.equal(allowedExternalUrl("http://github.com/igor-markin/hebrew-live"), null);
+  assert.equal(allowedExternalUrl("https://github.com/igor-markin/tirgum-live")?.hostname, "github.com");
+  assert.equal(allowedExternalUrl("http://github.com/igor-markin/tirgum-live"), null);
   assert.equal(allowedExternalUrl("https://example.com"), null);
   assert.ok(allowedBackendUrl("http://127.0.0.1:43111/abcdefghijklmnopqrstuvwxyzABCDEFGH/live/"));
   assert.equal(allowedBackendUrl("http://localhost:43111/abcdefghijklmnopqrstuvwxyzABCDEFGH/live/"), null);

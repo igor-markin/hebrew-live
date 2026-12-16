@@ -40,6 +40,6 @@ behavior needed to reproduce the bug.
 
 Contributions are licensed under Apache-2.0 under section 5 of the project license
 unless the contributor explicitly states otherwise. The public repository is
-[github.com/igor-markin/hebrew-live](https://github.com/igor-markin/hebrew-live); a
+[github.com/igor-markin/tirgum-live](https://github.com/igor-markin/tirgum-live); a
 private security intake channel and public support contact are still intentionally
 unresolved, so do not invent or publish contact details to fill those gaps.
