@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{CSRF}}">
+<link rel="icon" href="data:,">
+<title>Тиргум — управление сервером</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
+    --ok: #17703a; --ok-bg: #e4f3e9; --warn: #8a5a00; --warn-bg: #fdf1d6; --bad: #b3261e; --bad-bg: #fbe6e4;
+    --info: #3d4f73; --info-bg: #e7ecf6; --accent: #24527a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #20201e; --ink: #ecebe6; --muted: #a3a19a; --line: #34332f;
+      --ok: #6fd394; --ok-bg: #173323; --warn: #f0c060; --warn-bg: #3a2e10; --bad: #ff8a80; --bad-bg: #3d1b18;
+      --info: #a9bce6; --info-bg: #1f2a40; --accent: #8fb8e0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 16px 0; }
+  .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  nav { display: flex; gap: 4px; margin-top: 8px; overflow-x: auto; }
+  nav button { border: 0; background: none; padding: 9px 12px; font: inherit; color: var(--muted); border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; }
+  nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { max-width: 980px; margin: 0 auto; padding: 14px 16px 60px; }
+  section[hidden] { display: none; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; text-transform: none; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; }
+  .kv b { display: block; font-size: 13px; color: var(--muted); font-weight: 500; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+  .ok { color: var(--ok); background: var(--ok-bg); } .warn { color: var(--warn); background: var(--warn-bg); }
+  .bad { color: var(--bad); background: var(--bad-bg); } .info { color: var(--info); background: var(--info-bg); }
+  .muted { color: var(--muted); } .small { font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); font-weight: 500; }
+  .log { font: 12px/1.5 ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .log div { padding: 0 4px; border-radius: 3px; }
+  .log .error { color: var(--bad); background: var(--bad-bg); font-weight: 600; }
+  .log .warn { color: var(--warn); }
+  button.act { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; min-height: 44px; }
+  button.act:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button.danger.solid { background: var(--bad); color: #fff; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .ctl { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .ctl:first-of-type { border-top: 0; padding-top: 0; }
+  code, .cmd { font: 13px ui-monospace, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
+  .cmd { display: block; padding: 8px 10px; user-select: all; }
+  .set { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; }
+  .set label { font-weight: 600; }
+  .set input, .set select { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); width: 100%; min-height: 40px; }
+  .set .err { color: var(--bad); font-size: 13px; font-weight: 600; }
+  .set.changed label::after { content: " • заработает после перезапуска"; color: var(--warn); font-weight: 500; font-size: 13px; }
+  .calls .call { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .calls .call:hover { background: var(--bg); }
+  .he { direction: rtl; text-align: right; font-size: 17px; }
+  .ru { font-size: 16px; }
+  .ph { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 4px; }
+  .ph .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
+  .ph details { font-size: 14px; }
+  .ph details .he { font-size: 15px; }
+  .gender { padding: 8px 10px; margin: 6px 0; border-radius: 8px; font-size: 14px; }
+  audio { width: 100%; margin: 8px 0; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 18px; max-width: 460px; width: calc(100% - 32px); background: var(--card); color: var(--ink); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog input { font: inherit; padding: 8px; width: 100%; border: 1px solid var(--line); border-radius: 6px; margin: 6px 0 12px; }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.18); z-index: 20; }
+  #toast[hidden] { display: none; }
+  .link { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
+  @media (max-width: 640px) {
+    main { padding: 10px 10px 60px; }
+    header { padding: 8px 10px 0; } h1 { font-size: 16px; }
+    nav { gap: 0; } nav button { padding: 8px 7px; font-size: 15px; }
+    .set { grid-template-columns: 1fr; }
+    table.sess thead { display: none; }
+    table.sess td { display: inline-block; border: 0; padding: 2px 8px 2px 0; }
+    table.sess tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Тиргум · сервер на Маке</h1>
+    <span id="state" class="badge info" role="status" aria-live="polite">… Загрузка</span>
+    <span id="updated" class="muted small"></span>
+  </div>
+  <nav role="tablist">
+    <button role="tab" data-tab="status" aria-selected="true">Состояние</button>
+    <button role="tab" data-tab="control" aria-selected="false">Управление</button>
+    <button role="tab" data-tab="settings" aria-selected="false">Настройки</button>
+    <button role="tab" data-tab="calls" aria-selected="false">Звонки</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-status">
+    <div class="card"><h2>Сервер</h2><div class="grid" id="server"></div></div>
+    <div class="card"><h2>Звонки сейчас</h2><div id="sessions"></div></div>
+    <div class="card"><h2>Модели</h2><div class="grid" id="models"></div></div>
+    <div class="card"><h2>Журнал (последние 50 строк)</h2><div class="small muted" id="logpath"></div><div class="log" id="log"></div></div>
+  </section>
+
+  <section id="tab-control" hidden>
+    <div class="card">
+      <h2>Управление</h2>
+      <div class="ctl">
+        <div><b>Приём новых звонков</b> — <span id="pause-state"></span></div>
+        <div class="small muted">Пауза не трогает идущие звонки и не останавливает сервер. Новое устройство получит «занят» с объяснением. После перезапуска приём снова открыт.</div>
+        <div class="row"><button class="act" id="btn-pause"></button></div>
+      </div>
+      <div class="ctl">
+        <div><b>Перезапустить сервер</b></div>
+        <div class="small muted" id="restart-note">Сервер закончит идущие звонки (записи сохранятся), выйдет, и launchd запустит его снова примерно через 10 секунд. Модели загружаются ещё 10–60 секунд; телефон переподключится сам.</div>
+        <div class="row"><button class="act primary" id="btn-restart">Перезапустить</button><span id="restart-progress" class="small"></span></div>
+      </div>
+      <div class="ctl">
+        <div><b>Остановить сервер совсем</b></div>
+        <div class="small muted">Сервер выключится и сам не запустится, даже после перезагрузки входа. Запустить снова можно только на самом Маке, командой в Терминале:</div>
+        <div id="start-cmds"></div>
+        <div class="row"><button class="act danger" id="btn-stop">Остановить…</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h2>Настройки</h2>
+      <div class="small muted" id="set-note"></div>
+      <form id="set-form" novalidate></form>
+      <div class="row" style="margin-top:12px">
+        <button class="act" id="btn-save">Сохранить</button>
+        <button class="act primary" id="btn-apply">Применить и перезапустить</button>
+        <span id="set-msg" class="small"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-calls" hidden>
+    <div class="card" id="calls-list"><h2>Записанные звонки</h2><div class="calls" id="calls"></div></div>
+    <div class="card" id="call" hidden></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <h3 id="dlg-title" style="margin-top:0"></h3>
+    <div id="dlg-body"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button class="act" value="cancel">Отмена</button>
+      <button class="act danger solid" value="ok" id="dlg-ok">Да</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+
+<script>
+"use strict";
+const CSRF = document.querySelector('meta[name="csrf"]').content;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+let ST = null, tab = "status", pid0 = null, waitingRestart = false;
+
+function dur(s) {
+  if (s == null) return "—";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + " ч " : "") + (h || m ? m + " мин " : "") + x + " с";
+}
+function clock(s) { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function when(t) { return new Date(t * 1000).toLocaleString("ru-RU", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}); }
+function badge(kind, sign, word) { return `<span class="badge ${kind}">${sign} ${esc(word)}</span>`; }
+function toast(msg, kind) { const t = $("#toast"); t.className = "badge " + (kind || "info"); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, 6000); }
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Tirgum-Csrf": CSRF}, body: JSON.stringify(body)};
+  const r = await fetch("/admin/api/" + path, opt);
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  d._status = r.status; return d;
+}
+function ask(title, html, okText, needWord) {
+  const dlg = $("#dlg"); $("#dlg-title").textContent = title; $("#dlg-body").innerHTML = html; $("#dlg-ok").textContent = okText || "Да";
+  const inp = needWord ? $("#dlg-word") : null;
+  if (inp) { $("#dlg-ok").disabled = true; inp.oninput = () => $("#dlg-ok").disabled = inp.value.trim() !== needWord; }
+  else $("#dlg-ok").disabled = false;
+  dlg.returnValue = ""; dlg.showModal();
+  return new Promise((res) => dlg.addEventListener("close", () => res(dlg.returnValue === "ok" ? (inp ? inp.value.trim() : true) : null), {once: true}));
+}
+
+// ---------- status
+const STATES = {ready: ["ok", "✓", "Работает"], paused: ["warn", "⏸", "Пауза: новые звонки не принимаются"], loading: ["info", "…", "Загружает модели"],
+                error: ["bad", "✖", "Ошибка"], stopping: ["warn", "⟳", "Останавливается"], down: ["bad", "✖", "Не отвечает"]};
+function showState(s) { const [k, sign, w] = STATES[s] || STATES.down; const el = $("#state"); el.className = "badge " + k; el.textContent = sign + " " + w; }
+
+async function refresh() {
+  let d;
+  try { d = await api("status"); if (d._status !== 200) throw new Error(d._status); }
+  catch (e) { showState("down"); $("#updated").textContent = "нет ответа " + new Date().toLocaleTimeString("ru-RU"); return; }
+  ST = d; if (pid0 === null) pid0 = d.pid;
+  if (waitingRestart && d.pid !== pid0) {
+    waitingRestart = false; pid0 = d.pid;
+    $("#restart-progress").innerHTML = badge("ok", "✓", "Сервер запущен снова (процесс " + d.pid + ")"); toast("Сервер перезапущен", "ok");
+  }
+  showState(d.state); $("#updated").textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
+  const v = d.version;
+  $("#server").innerHTML = [
+    ["Работает с", when(d.started) + " (" + dur(d.uptime_s) + ")"],
+    ["Версия", v.commit ? `<code>${esc(v.commit)}</code> ${esc(v.subject)}${v.dirty ? " " + badge("warn", "!", "код изменён после коммита") : ""}` +
+      (v.behind ? "<br>" + badge("warn", "↻", "на диске новее: " + v.disk + ", нужен перезапуск") : "") : "неизвестна"],
+    ["Свободная память", d.free_mb == null ? "—" : (d.free_mb < d.min_free_mb ? badge("bad", "✖", d.free_mb + " МБ — мало") : d.free_mb + " МБ") +
+      ` <span class="muted small">(звонок не начнётся ниже ${d.min_free_mb} МБ)</span>`],
+    ["Звонков", d.sessions.length + " из " + d.max_sessions],
+    ["Приём новых звонков", d.paused ? badge("warn", "⏸", "на паузе") : badge("ok", "✓", "открыт")],
+    ["Автозапуск (launchd)", d.launchd.managed ? badge("ok", "✓", "да") : badge("warn", "!", "нет: запущен вручную")],
+  ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
+  const G = {m: "👨 мужчина", f: "👩 женщина"};
+  $("#sessions").innerHTML = d.sessions.length ? `<table class="sess"><thead><tr><th>Устройство</th><th>Режим</th><th>Идёт</th><th>Собеседник</th></tr></thead><tbody>` +
+    d.sessions.map((s) => `<tr><td><b>${esc(s.device)}</b></td><td>${s.mode === "meeting" ? "встреча" : "звонок"}</td><td>${dur(s.seconds)}</td><td>${G[s.other] || "по ивриту"}</td></tr>`).join("") +
+    "</tbody></table>" : '<span class="muted">Сейчас никто не подключён.</span>';
+  const m = d.models, f = m.final;
+  const dic = m.dictionary ? `словарь: ${m.dictionary.vocabulary}, общие термины: ${m.dictionary.shared_terms}` : "не загружен";
+  $("#models").innerHTML = [
+    ["Состояние", m.ready ? badge("ok", "✓", "загружены") : d.err ? badge("bad", "✖", d.err) : badge("info", "…", "загружаются")],
+    ["Распознавание", m.asr ? esc(m.asr) : "—"],
+    ["Перевод", m.mt ? esc(m.mt) : "—"],
+    ["Whisper (второй проход)", (f.on ? badge("ok", "✓", "включён") : badge(/сломал/.test(f.info) ? "bad" : "info", /сломал/.test(f.info) ? "✖" : "○", "выключен")) +
+      `<div class="small muted">${esc(f.info === "off" ? "не включён в настройках" : f.info)}</div>`],
+    ["Проверка русского/английского", m.foreign ? badge("ok", "✓", "включена") : badge("info", "○", "выключена")],
+    ["Словарь", esc(dic)],
+  ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
+  $("#logpath").textContent = d.log_path;
+  const box = $("#log"), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.innerHTML = d.log.length ? d.log.map((l) => `<div class="${l.level}">${l.level === "error" ? "✖ " : l.level === "warn" ? "! " : ""}${esc(l.line)}</div>`).join("") : '<span class="muted">журнал пуст или не найден</span>';
+  if (atEnd) box.scrollTop = box.scrollHeight;
+  // control tab
+  $("#pause-state").innerHTML = d.paused ? badge("warn", "⏸", "на паузе") : badge("ok", "✓", "открыт");
+  $("#btn-pause").textContent = d.paused ? "▶ Возобновить приём" : "⏸ Поставить на паузу";
+  $("#btn-restart").disabled = !d.launchd.managed || d.state === "stopping";
+  if (!d.launchd.managed) $("#restart-note").innerHTML = badge("warn", "!", "недоступно") + " Сервер запущен не через launchd: после выхода его некому запустить. Перезапустите его на Маке.";
+  $("#start-cmds").innerHTML = d.launchd.start.map((c) => `<code class="cmd">${esc(c)}</code>`).join('<div class="small muted">или</div>');
+}
+
+// ---------- control
+$("#btn-pause").onclick = async () => {
+  const d = await api("pause", {paused: !(ST && ST.paused)});
+  d.ok ? toast(d.paused ? "Новые звонки не принимаются" : "Приём звонков открыт", d.paused ? "warn" : "ok") : toast(d.error || "Не получилось", "bad");
+  refresh();
+};
+async function restart(force) {
+  const d = await api("restart", {force: !!force});
+  if (d.need_confirm) {
+    if (await ask("Сейчас идут звонки: " + d.sessions, "<p>При перезапуске они прервутся (записи сохранятся). Телефон переподключится сам, когда сервер загрузится.</p>", "Прервать и перезапустить")) return restart(true);
+    return;
+  }
+  if (!d.ok) return toast(d.error || "Не получилось", "bad");
+  pid0 = d.pid; waitingRestart = true;
+  $("#restart-progress").innerHTML = badge("info", "⟳", "Перезапуск… жду, когда сервер ответит снова");
+  setTimeout(() => { if (waitingRestart) $("#restart-progress").innerHTML = badge("bad", "✖", "Сервер не вернулся за 2 минуты. Проверьте Мак: launchctl list | grep tirgum"); }, 120000);
+}
+$("#btn-restart").onclick = async () => {
+  if (await ask("Перезапустить сервер?", "<p>Около минуты переводчик будет недоступен.</p>", "Перезапустить")) restart(false);
+};
+$("#btn-stop").onclick = async () => {
+  const cmd = ST ? ST.launchd.start[0] : "";
+  const w = await ask("Остановить сервер совсем?",
+    `<p><b>Сервер выключится и сам не запустится.</b> Переводить звонки будет нельзя, пока его не запустят на самом Маке:</p><code class="cmd">${esc(cmd)}</code>` +
+    `<p>Чтобы подтвердить, введите слово <b>СТОП</b>:</p><input id="dlg-word" autocomplete="off" autocapitalize="characters">`, "Остановить", "СТОП");
+  if (!w) return;
+  let d = await api("stop", {confirm: w, force: false});
+  if (d.need_confirm) {
+    if (!await ask("Сейчас идут звонки: " + d.sessions, "<p>Они прервутся (записи сохранятся).</p>", "Прервать и остановить")) return;
+    d = await api("stop", {confirm: w, force: true});
+  }
+  if (!d.ok) return toast(d.error || "Не получилось", "bad");
+  document.body.innerHTML = `<main><div class="card"><h2>Сервер останавливается</h2><p>${badge("bad", "■", "Остановлен")}</p>` +
+    `<p>Запустить снова — на Маке, в Терминале:</p>${d.start.map((c) => `<code class="cmd">${esc(c)}</code>`).join('<p class="small muted">или</p>')}</div></main>`;
+};
+
+// ---------- settings
+let SETS = null;
+async function loadSettings() {
+  SETS = await api("settings");
+  const groups = {};
+  SETS.items.forEach((s) => (groups[s.group] = groups[s.group] || []).push(s));
+  $("#set-note").innerHTML = `Файл <code>${esc(SETS.path)}</code>${SETS.exists ? "" : " (ещё не создан)"}. Изменения начинают работать после перезапуска.` +
+    (SETS.other_keys.length ? ` Другие строки файла сохраняются как есть: ${SETS.other_keys.map((k) => "<code>" + esc(k) + "</code>").join(", ")}.` : "");
+  $("#set-form").innerHTML = Object.entries(groups).map(([g, items]) => `<h3 style="margin:14px 0 0;font-size:15px">${esc(g)}</h3>` + items.map((s) => {
+    const cur = s.file != null ? s.file : s.default, run = s.running != null ? s.running : s.default;
+    const field = s.kind === "choice"
+      ? `<select id="f-${s.key}" name="${s.key}">${s.choices.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+      : `<input id="f-${s.key}" name="${s.key}" inputmode="decimal" value="${esc(cur)}" placeholder="${esc(s.default)}">`;
+    const label = (v) => s.kind === "choice" ? ((s.choices.find((c) => c[0] === v) || [v, v])[1]) : v;
+    return `<div class="set${cur !== run ? " changed" : ""}"><div><label for="f-${s.key}">${esc(s.title)}</label>
+      <div class="small muted">${esc(s.help)}</div>
+      <div class="small muted">По умолчанию: ${esc(label(s.default))}. Сейчас работает: ${esc(label(run))}. <code>${s.key}</code></div>
+      <div class="err" id="e-${s.key}"></div></div><div>${field}</div></div>`;
+  }).join("")).join("");
+}
+async function saveSettings(apply) {
+  const values = {}; SETS.items.forEach((s) => values[s.key] = $("#f-" + s.key).value);
+  document.querySelectorAll(".set .err").forEach((e) => e.textContent = "");
+  const d = await api("settings", {values});
+  if (d.errors) { Object.entries(d.errors).forEach(([k, e]) => { const el = $("#e-" + k); if (el) el.textContent = "✖ " + e; }); $("#set-msg").innerHTML = badge("bad", "✖", "Не сохранено: исправьте отмеченное"); return; }
+  if (!d.ok) { $("#set-msg").innerHTML = badge("bad", "✖", d.error || "Не сохранено"); return; }
+  $("#set-msg").innerHTML = badge("ok", "✓", apply ? "Сохранено, перезапускаю" : "Сохранено. Заработает после перезапуска");
+  await loadSettings();
+  if (apply) { selectTab("control"); restart(false); }
+}
+$("#btn-save").onclick = () => saveSettings(false);
+$("#btn-apply").onclick = () => saveSettings(true);
+
+// ---------- calls
+const REASON = {sentence: "конец предложения", silence: "тишина", pause: "пауза", clause: "граница части фразы", length: "длинная речь", stopped: "звонок закончился"};
+const STATE = {same: "перевод не изменился", replaced: "перевод уточнён", kept: "оставлен черновик", skipped: "без уточнения"};
+const REJ = {short: "мало речи", far: "слишком не похоже на зипформер", same: "то же самое, что у зипформера", empty: "Whisper ничего не услышал", mt: "не удалось перевести", error: "ошибка Whisper"};
+const WHO = {m: "👨 мужчина", f: "👩 женщина", null: "угадывать по ивриту"};
+const WHY = {start: "задано телефоном при подключении", client: "переключено на телефоне", guess: "угадано по ивриту"};
+
+async function loadCalls() {
+  $("#call").hidden = true; $("#calls-list").hidden = false;
+  const d = await api("calls");
+  $("#calls").innerHTML = d.calls && d.calls.length ? d.calls.map((c) => `<div class="call" data-name="${esc(c.name)}" tabindex="0" role="button">
+      <div><b>${esc(c.time)}</b> · ${esc(c.device)}${c.live ? " " + badge("ok", "●", "идёт сейчас") : ""}</div>
+      <div class="muted">${dur(c.seconds)}</div>
+      <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · фраз: ${c.cards}${c.whisper_tries ? ` · Whisper взят: ${c.whisper_used} из ${c.whisper_tries}` : ""}${c.gender_changes ? ` · смен пола: ${c.gender_changes}` : ""}</div>
+      <div class="small muted">${(c.bytes / 1048576).toFixed(1)} МБ</div></div>`).join("") : '<span class="muted">Записей нет.</span>';
+  document.querySelectorAll(".call").forEach((el) => { el.onclick = () => openCall(el.dataset.name); el.onkeydown = (e) => { if (e.key === "Enter") openCall(el.dataset.name); }; });
+}
+async function openCall(name) {
+  const c = await api("call?name=" + encodeURIComponent(name));
+  if (c._status !== 200) return toast(c.error || "Нет такой записи", "bad");
+  $("#calls-list").hidden = true; const box = $("#call"); box.hidden = false;
+  const items = c.cards.map((x) => ({at: x.at || 0, html: phrase(x)})).concat(c.events.map((e) => ({at: e.at, html: event(e)})));
+  items.sort((a, b) => a.at - b.at);
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><button class="link" id="back">← Все звонки</button>
+      <button class="act danger" id="del"${c.live ? " disabled" : ""}>Удалить звонок</button></div>
+    <h2 style="margin-top:12px">${esc(c.time)} · ${esc(c.device)}</h2>
+    <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · ${dur(c.seconds)} · фраз: ${c.cards.length} · перевод: ${esc(c.mt || "—")} · Whisper: ${c.final_asr ? "включён" : "выключен"}${c.live ? " · " + badge("ok", "●", "идёт сейчас") : ""}</div>
+    ${c.has_wav ? `<audio id="player" controls preload="metadata" src="/admin/audio/${encodeURIComponent(c.name)}.wav"></audio>` : '<p class="muted">Звука нет.</p>'}
+    <div>${items.map((i) => i.html).join("") || '<p class="muted">Фраз нет.</p>'}</div>`;
+  $("#back").onclick = loadCalls;
+  $("#del").onclick = async () => {
+    if (!await ask("Удалить этот звонок?", `<p>${esc(c.time)} · ${esc(c.device)}: звук и текст будут удалены с Мака навсегда.</p>`, "Удалить")) return;
+    const d = await api("delete", {name: c.name});
+    d.ok ? (toast("Звонок удалён", "ok"), loadCalls()) : toast(d.error || "Не получилось", "bad");
+  };
+  box.querySelectorAll("[data-seek]").forEach((b) => b.onclick = () => { const p = $("#player"); if (p) { p.currentTime = +b.dataset.seek; p.play(); } });
+}
+function phrase(x) {
+  const w = x.whisper, a = x.audio_s && x.audio_s[0] != null ? x.audio_s[0] : null;
+  let wb = "";
+  if (w) wb = w.used ? badge("ok", "✓", "текст Whisper") : badge("info", "○", "Whisper не взят: " + (REJ[w.rejected] || w.rejected || "?"));
+  else if (x.asr !== "whisper") wb = "";
+  const det = w ? `<details><summary>Зипформер и Whisper</summary>
+      <div class="small muted">Зипформер:</div><div class="he" lang="he">${esc(w.he_zipformer)}</div><div class="ru">${esc(w.ru_zipformer)}</div>
+      <div class="small muted">Whisper${w.cer != null ? " (отличие " + Math.round(w.cer * 100) + " %)" : ""}${w.ms ? ", " + Math.round(w.ms) + " мс" : ""}${w.voiced_s != null ? ", речи " + w.voiced_s + " с" : ""}:</div>
+      <div class="he" lang="he">${esc(w.he_whisper || "—")}</div><div class="ru">${esc(w.ru_whisper || "—")}</div>${w.err ? `<div class="small">${badge("bad", "✖", w.err)}</div>` : ""}</details>` : "";
+  return `<div class="ph"><div class="meta"><b>#${x.id}</b>${a != null ? `<button class="link" data-seek="${Math.max(0, a - 0.3)}">▶ ${clock(a)}</button>` : ""}
+      <span>${esc(REASON[x.reason] || x.reason || "")}</span>${x.state ? "<span>· " + esc(STATE[x.state] || x.state) + "</span>" : ""}${x.foreign ? "<span>· " + esc(x.foreign) + "</span>" : ""} ${wb}</div>
+    <div class="he" lang="he">${esc(x.he)}</div><div class="ru" lang="ru">${esc(x.ru)}</div>${det}</div>`;
+}
+function event(e) {
+  if (e.t === "gender") return `<div class="gender info">⚥ ${clock(e.at)} · собеседник: <b>${WHO[e.other] || WHO.null}</b> (было: ${WHO[e.was] || WHO.null}; ${esc(WHY[e.why] || e.why || "")})</div>`;
+  if (e.t === "err") return `<div class="gender bad">✖ ${clock(e.at)} · ошибка: ${esc(e.msg)}</div>`;
+  if (e.t === "dropped") return `<div class="gender warn">! ${clock(e.at)} · Мак не успевал, пропущено кусков звука: ${esc(e.chunks)}</div>`;
+  if (e.t === "noise") return `<div class="gender warn small">! ${clock(e.at)} · похоже на шум, не показано: ${esc(e.he)}</div>`;
+  return "";
+}
+
+// ---------- tabs
+function selectTab(t) {
+  tab = t;
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + t);
+  if (t === "settings") loadSettings();
+  if (t === "calls") loadCalls();
+  history.replaceState(null, "", "#" + t);
+}
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => selectTab(b.dataset.tab));
+const h0 = (location.hash || "").slice(1);
+selectTab(["status", "control", "settings", "calls"].includes(h0) ? h0 : "status");
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>

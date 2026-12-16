@@ -15,6 +15,7 @@ Hebrew → Russian on my own devices: phone and Mac, no cloud. Everything is com
 | `foreign.py` | Hears a phrase again with Parakeet when it looks Russian or English |
 | `replay.py` | Replays recordings offline through the new and the old logic and prints the lags |
 | `test_client.py` | Sends a WAV to the server as a phone would |
+| `admin.py`, `admin.html` | The admin page (`/admin`): status, pause/restart/stop, settings, recorded calls |
 | `blue_tts.py` | Hebrew TTS in my voice (runs in a separate Python, `$BLUE_PY`) |
 | `webaec.py`, `resamp.py`, `dfn_worker.py`, `biquad.c` | AEC/APM, resampling, DeepFilterNet worker, hum notch |
 
@@ -133,3 +134,32 @@ zipformer's text. To turn the pass off, remove the variable and restart the serv
 
 Replay: `TIRGUM_FINAL_ASR=whisper ./venv/bin/python replay.py recordings/<name>.wav` prints how many phrases took
 Whisper's text and how long it took.
+
+## Admin page
+
+`https://<mac>.<tailnet>.ts.net:8770/admin` (the same port and Tailscale Serve as the phones; no new port). In Russian,
+for a phone screen too:
+
+- **Состояние**: up since, the git commit (and whether the code on disk is newer), live calls (device, mode, how long,
+  the other side's gender), free memory, the models (recognizer, translator, Whisper on/off and why, the language
+  check), the dictionary's size, the last 50 lines of the log with errors marked. It refreshes every 3 s.
+- **Управление**: pause new calls (they get `busy` with a message; live calls go on; a restart opens again), restart
+  (live calls are closed after a confirm, their recordings finished; the process exits and launchd starts it again in
+  about 10 s; the page waits for the new process), stop (asks for the word «СТОП»: the server closes and runs
+  `launchctl bootout`, so it stays down until `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.markin.tirgum-core.plist`
+  or `./install-autostart.sh` on the Mac; the page shows the exact command). Restart and stop need the server started
+  by launchd (`install-autostart.sh`); started by hand, restart is refused.
+- **Настройки**: the variables the code reads (Whisper's pass and its checks, the translator, the pause, the session
+  and memory limits), with their defaults and the values running now. Saving validates them and writes
+  `core/server.env`, keeping its other lines; «Применить и перезапустить» saves and restarts.
+- **Звонки**: the recordings (time, device, length, phrases, Whisper taken), one call's phrases in Hebrew and Russian
+  with the zipformer's and Whisper's texts and why Whisper's was not taken, the gender changes, the audio (seek to a
+  phrase), and delete (WAV and JSONL, after a confirm; not a call still going).
+
+Access: every `/admin` request needs a `Tailscale-User-Login` from the allowlist, also with `--dev`. Changes are POST
+only, with JSON and the page's per-process token (`X-Tirgum-Csrf`); cross-site requests are refused. `admin.py` answers
+`/admin` itself on the server's connection (websockets alone takes only GET) and hands everything else to websockets.
+`TIRGUM_LOG` (default `~/Library/Logs/tirgum-core.log`) is the log the page shows; `TIRGUM_LAUNCHD_LABEL` (default
+`com.markin.tirgum-core`) is the launchd job it restarts and stops.
+
+Tests (synthetic files only): `python3 -m unittest tests/test_core_admin.py` from the repository root.

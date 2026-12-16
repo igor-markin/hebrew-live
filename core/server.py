@@ -50,6 +50,9 @@ queue for all sessions) before its last `card` and its `final`; its text and tra
 checks pass, and such events carry "asr": "whisper" (new, optional). Every session is recorded (16 kHz WAV + JSONL: the phrases, their
 calls and final passes) under recordings/, which is never committed.
 
+The admin page (admin.py): /admin on the same port, status, pause/restart/stop, settings (server.env) and the recorded
+calls, for the same allowlist (the header is needed there even with --dev).
+
 Access: only requests that Tailscale Serve marks with a Tailscale-User-Login listed in TIRGUM_ALLOW
 (comma-separated) or in allow.txt next to this file. `--dev` also lets in requests without the header (tests on
 the Mac itself).
@@ -62,7 +65,7 @@ from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import xl_worker  # noqa: E402  (shares the recognizer settings, MT and the pause detector with the panel)
-import clause_mt, final_asr, foreign, phrases, terms  # noqa: E402
+import admin, clause_mt, final_asr, foreign, phrases, terms  # noqa: E402
 
 PORT = int(os.environ.get("TIRGUM_PORT", "8770"))
 MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
@@ -145,6 +148,7 @@ class Models:
 
 
 MODELS = None
+ADMIN = None                                       # admin.Admin: /admin, pause, restart, stop
 POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 SESSIONS = {}
 IDS = itertools.count(1)
@@ -199,6 +203,8 @@ async def handler(ws):
             if MODELS.err:
                 await send_json({"t": "err", "msg": f"models: {MODELS.err}"}); return
             await asyncio.sleep(0.2)
+    if ADMIN is not None and ADMIN.paused:
+        await send_json({"t": "busy", "msg": ADMIN.busy_msg()}); await ws.close(); return
     free = free_mb()
     if len(SESSIONS) >= MAX_SESSIONS or (free is not None and free < MIN_FREE_MB):
         why = f"на Маке уже {len(SESSIONS)} сессий" if len(SESSIONS) >= MAX_SESSIONS else f"на Маке мало памяти ({free} МБ свободно)"
@@ -277,13 +283,15 @@ def make_gate(dev):
 
 
 async def main(dev):
-    global MODELS
+    global MODELS, ADMIN
     MODELS = Models()
-    async with serve(handler, "127.0.0.1", PORT, process_request=make_gate(dev), max_size=1 << 20, ping_interval=None):
-        print(f"tirgum core ws://127.0.0.1:{PORT}/ws", flush=True)
-        await asyncio.Future()
+    ADMIN = admin.Admin(sys.modules[__name__])
+    async with serve(handler, "127.0.0.1", PORT, process_request=make_gate(dev), max_size=1 << 20, ping_interval=None,
+                     create_connection=admin.connection_class(ADMIN)) as server:
+        print(f"tirgum core ws://127.0.0.1:{PORT}/ws, admin page /admin", flush=True)
+        return await ADMIN.run(server)               # until restart or stop from the admin page
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--dev", action="store_true", help="also allow requests without Tailscale-User-Login")
-    asyncio.run(main(ap.parse_args().dev))
+    sys.exit(asyncio.run(main(ap.parse_args().dev)))
