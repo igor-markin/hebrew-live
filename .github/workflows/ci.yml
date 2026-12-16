@@ -24,6 +24,7 @@ jobs:
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           enable-cache: true
+          version: "0.13.5"
       - name: Verify supported runner architecture
         run: test "$(uname -m)" = arm64
       - name: Build and verify a clean public export
