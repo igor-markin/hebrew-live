@@ -48,6 +48,9 @@ HEARD = [(re.compile(a), b) for a, b in [
     (_START + 'אנא כי שהוא' + _BUTTON, 'אנא הקישו'),
     (_START + 'אנא כשהוא' + _BUTTON, 'אנא הקישו'),
     (_START + 'אנא להגישו' + _BUTTON, 'אנא הקישו'),
+    # Whisper's forms of «אנא הקישו» (*3555, 16.12, replays of 12:56 and 13:07)
+    (_START + 'אנא ה?גישו' + _BUTTON, 'אנא הקישו'),
+    (_START + 'נענק איש' + _BUTTON, 'אנא הקישו'),
 ]]
 
 
