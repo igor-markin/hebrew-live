@@ -1,7 +1,7 @@
 HEBREW LIVE SOFTWARE TERMS OF USE
 Version 2026-10-05
 
-Developer and distributor: Igor Markin ("Developer"). Project and support information: https://github.com/igor-markin/hebrew-live .
+Developer and distributor: Igor Markin ("Developer"). Project and support information: https://github.com/igor-markin/tirgum-live .
 
 Please read these terms before using the packaged Hebrew Live desktop application ("Application"). By selecting "I have read and agree" and continuing, you accept these terms. If you do not agree, quit and do not use the Application. A later material revision requires a new acceptance.
 
@@ -21,4 +21,4 @@ Whisper Turbo recognition requires the pinned ivrit.ai Whisper Turbo MLX convers
 
 7. Changes and ending use. You may stop using the Application at any time. You may remove it and delete your local session data. The Developer may release updated terms with a new version; you must accept the new version before using a future build that requires it. These terms do not alter the separate termination provisions of third-party licenses.
 
-8. Contact. For a question about these terms or the Application, use the support information at https://github.com/igor-markin/hebrew-live .
+8. Contact. For a question about these terms or the Application, use the support information at https://github.com/igor-markin/tirgum-live .

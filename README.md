@@ -8,7 +8,7 @@ Hebrew Live listens after you press **Start recording**, shows the Hebrew transc
 
 ## Install and first launch
 
-Download the DMG from [GitHub Releases](https://github.com/igor-markin/hebrew-live/releases), verify its SHA-256 against the attached SHA256SUMS, open it and copy Hebrew Live.app to Applications. Python, Node, Homebrew and the source checkout are not required on the receiving Mac.
+Download the DMG from [GitHub Releases](https://github.com/igor-markin/tirgum-live/releases), verify its SHA-256 against the attached SHA256SUMS, open it and copy Hebrew Live.app to Applications. Python, Node, Homebrew and the source checkout are not required on the receiving Mac.
 
 The app is not notarized, so macOS blocks the first launch of a downloaded copy. The alpha.2 DMG is reported as “Hebrew Live” is damaged and can't be opened; alpha.3 and later show “Hebrew Live.app” Not Opened, because Apple could not verify it. Do not move it to the Trash: if the SHA-256 matched, the file is intact. After copying the app to Applications, allow it once in Terminal:
 

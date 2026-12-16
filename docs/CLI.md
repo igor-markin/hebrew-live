@@ -16,7 +16,7 @@ Rosetta, Linux, Docker, CUDA, cloud, or CPU-inference fallback. Python must be 3
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```sh
-git clone https://github.com/igor-markin/hebrew-live.git
+git clone https://github.com/igor-markin/tirgum-live.git
 cd hebrew-live
 ./run.sh
 ```
@@ -118,8 +118,8 @@ and transitive constraints:
 
 ```sh
 uv tool install --python 3.12 \
-  --constraints 'https://raw.githubusercontent.com/igor-markin/hebrew-live/COMMIT_SHA/constraints.txt' \
-  'git+https://github.com/igor-markin/hebrew-live.git@COMMIT_SHA'
+  --constraints 'https://raw.githubusercontent.com/igor-markin/tirgum-live/COMMIT_SHA/constraints.txt' \
+  'git+https://github.com/igor-markin/tirgum-live.git@COMMIT_SHA'
 ```
 
 Replace both `COMMIT_SHA` values with the same published full hash. Installing code
