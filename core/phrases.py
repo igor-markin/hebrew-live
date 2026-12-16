@@ -39,6 +39,7 @@ class Phrases:
         self.translator = translator; self.foreign = foreign          # foreign.Check, or None
         self.final = final                                            # final_asr.FinalAsr (Whisper's final pass), or None
         self.card_ends = {}                                           # closed card id -> its last word's end (audio s)
+        self.card_texts = {}                                          # settled card id -> its Hebrew as shown
         self.buf = np.zeros(0, np.float32); self.buf_start = 0.0      # the last BUF_S seconds of audio, for the language check
         self.mode = mode
         self.stream = rec.create_stream(); self.stream_start = 0.0
@@ -206,6 +207,14 @@ class Phrases:
         except Exception as e:
             self.note(**log, used=False, rejected="error", err=str(e)[:200]); return
         heard = r["text"]
+        if r.get("words"):          # not the neighbours' words that the audio margin let in
+            prev = max((i for i in self.card_ends if i < c.id), default=None)
+            own_start = self.card_ends[prev] - a if prev is not None else -1e9
+            later = [x for x in list(self.live.recent) + [self.live.card] if x is not None and x.id > c.id and x.words]
+            nxt = min(later, key=lambda x: x.id).hebrew_text() if later else ""
+            heard, dropped = final_asr.trim(r["words"], own_start, c.last_end() - a,
+                                            self.card_texts.get(prev, "") if prev is not None else "", nxt, he)
+            if dropped: log.update(he_whisper_all=r["text"], dropped=dropped)
         log.update(he_whisper=heard, ms=r.get("wall_ms"), wait_ms=r.get("wait_ms"), enc_ms=r.get("enc_ms"), dec_ms=r.get("dec_ms"),
                    draft_tokens=[r.get("accepted"), r.get("tokens")])
         ok, why, d = final_asr.decide(he, heard, f.max_cer)
@@ -243,6 +252,9 @@ class Phrases:
         if self.final is not None and c.settled and not c.sent_final and not hasattr(c, "heard"):
             self._hear_again(c)                       # before the card's last `card` and its `final`: they carry this text
         he = getattr(c, "heard", None) or c.hebrew_text(); ru = c.russian_text()
+        if c.settled:
+            self.card_texts[c.id] = he
+            if len(self.card_texts) > 8: self.card_texts.pop(min(self.card_texts))
         state = (he, ru, c.closed, c.final_state)
         if self.last_cards.get(c.id) != state:
             self.last_cards[c.id] = state

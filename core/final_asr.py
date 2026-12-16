@@ -30,6 +30,7 @@ RATE = 16000
 MODEL_REPO = "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx"
 DEFAULT_PY = os.path.join(HERE, "mlx-venv", "bin", "python")
 DEFAULT_MODEL = os.path.join(HERE, "models", "whisper-turbo-mlx")
+TOLERANCE = .05                     # s: a Whisper word may start this long after the zipformer's last word and still count
 TIMEOUT_S = 15.0                    # one phrase; past this the worker is taken for stuck, stopped, and the pass is off
 
 
@@ -63,6 +64,51 @@ def decide(draft, heard, max_cer):
     d = cer(draft, heard)
     if d > max_cer: return False, "far", d
     return True, "", d
+
+
+def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
+    """Whisper's words of one card without the neighbours' words its audio margin let in. `words`: [text, start, end]
+    (seconds in the card's audio; text with its leading space, punctuation as its own items). Dropped from the end: words
+    that start after `own_end` (the zipformer's last word of this card, + TOLERANCE), and words that repeat the first words
+    of the next card (`next_head`) and are not where the draft ends, and words after the one that ends the draft (when the
+    draft's last word is among Whisper's last three): speech after it belongs to the next card, which the zipformer may
+    not have heard yet when this one closes, and the zipformer's last word comes 0.05-0.5 s late, so time alone lets the
+    next word in. From the start, the same against `own_start` (the previous card's last word) and its last words
+    (`prev_tail`); words before the draft's first one stay (the zipformer may have lost them). Returns (text, dropped)."""
+    ws = [list(w) for w in words]
+    is_word = lambda w: bool(norm(w[0]))
+    dropped = []
+    dw = norm(draft).split(); nh = norm(next_head).split(); pt = norm(prev_tail).split()
+
+    def last_word():
+        for i in range(len(ws) - 1, -1, -1):
+            if is_word(ws[i]): return i
+        return None
+    ends_draft = None                              # Whisper's word that ends the draft, among its last three words
+    if dw:
+        idx = [k for k, x in enumerate(ws) if is_word(x)][-3:]
+        ends_draft = next((k for k in reversed(idx) if norm(ws[k][0]) == dw[-1]), None)
+    while True:                                   # the end
+        i = last_word()
+        if i is None: break
+        w = norm(ws[i][0])
+        late = ws[i][1] > own_end + TOLERANCE
+        tail = [norm(x[0]) for x in ws[:i + 1] if is_word(x)]
+        echo = bool(nh) and w in nh[:2] and (not dw or dw[-1] != w) and len(tail) > 1
+        after = ends_draft is not None and i > ends_draft
+        if not (late or echo or after): break
+        dropped += [x[0].strip() for x in ws[i:] if is_word(x)]; ws = ws[:i]
+        while ws and not is_word(ws[-1]) and ws[-1][0].strip() not in ".?!": ws = ws[:-1]
+    while True:                                   # the start
+        i = next((k for k, x in enumerate(ws) if is_word(x)), None)
+        if i is None: break
+        w = norm(ws[i][0])
+        early = ws[i][2] < own_start + TOLERANCE
+        echo = bool(pt) and w in pt[-2:] and (not dw or dw[0] != w) and sum(is_word(x) for x in ws) > 1
+        if not (early or echo): break
+        dropped.append(ws[i][0].strip()); ws = ws[i + 1:]
+        while ws and not is_word(ws[0]): ws = ws[1:]
+    return ''.join(w[0] for w in ws).strip(), dropped
 
 
 # ------------------------------------------------------------------ the client (the server's Python)
@@ -129,6 +175,7 @@ def _engine(model_dir):
     from mlx_whisper import load_models, whisper as W
     from mlx_whisper.audio import log_mel_spectrogram, N_FRAMES, N_SAMPLES
     from mlx_whisper.decoding import DecodingTask, DecodingOptions
+    from mlx_whisper import timing
 
     def qkv(self, q, k, v, mask=None):
         # mlx_whisper's causal mask assumes one new token after the cache; speculation feeds several at once
@@ -184,9 +231,17 @@ def _engine(model_dir):
                         if p: toks += p; inp = [nxt] + p; n_prop = len(p)
                         break
         t2 = time.perf_counter()
-        text = tok.decode([t for t in toks[sb:] if t < eot]).strip()
-        return {"text": text, "ms": round((t2 - t0) * 1000, 1), "mel_ms": round((tm - t0) * 1000, 1), "enc_ms": round((t1 - tm) * 1000, 1),
-                "dec_ms": round((t2 - t1) * 1000, 1), "tokens": len(toks) - sb, "steps": steps, "accepted": acc, "proposed": prop,
+        text_tokens = [t for t in toks[sb:] if t < eot]
+        text = tok.decode(text_tokens).strip()
+        words = []
+        if text_tokens:     # each word's time in the audio: cross-attention alignment (DTW), as mlx_whisper's word timestamps
+            model.forward_with_cross_qk = lambda _mel, tokens: model.decoder(tokens, xa)[0::2]
+            for w in timing.find_alignment(model, tok, text_tokens, mel, min(len(audio) // 160, N_FRAMES)):
+                if w.word.strip(): words.append([w.word, round(float(w.start), 2), round(float(w.end), 2)])
+        t3 = time.perf_counter()
+        return {"text": text, "words": words, "ms": round((t3 - t0) * 1000, 1), "mel_ms": round((tm - t0) * 1000, 1),
+                "enc_ms": round((t1 - tm) * 1000, 1), "dec_ms": round((t2 - t1) * 1000, 1), "align_ms": round((t3 - t2) * 1000, 1),
+                "tokens": len(toks) - sb, "steps": steps, "accepted": acc, "proposed": prop,
                 "peak_mb": round(mx.get_peak_memory() / 1048576)}
     return run
 
