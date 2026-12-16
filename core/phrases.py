@@ -9,7 +9,7 @@ import bisect, os, time
 
 import numpy as np
 
-import append_live, clause_mt, final_asr, foreign, live_text as lt, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -54,6 +54,7 @@ class Phrases:
         # recordings, 78 cards) a held card never went on: holding only delayed 16 finals by 3 s.
         self.live = append_live.AppendLive(self.mt, self._on_card, self.audio_now, trace=self._trace, on_partial=self._on_partial,
                                            join=0.0)
+        if foreign is not None: self.live.not_menu = foreign.not_menu
         self.last_partial = None; self.last_cards = {}
 
     # ---- clocks ----
@@ -143,22 +144,24 @@ class Phrases:
         try: found = f.heard(audio, a)
         except Exception as e:
             self.note(t="err", msg=f"language check: {e}"); return ru, []
-        if not found: return ru, []
+        alien = foreign.not_hebrew(f.lexicon, he)
+        if not found:
+            if not alien: return ru, []
+            self.note(t="language", card=c.id, he=he, hebrew_score=round(f.lexicon.hebrew(he), 2), share=0.0, whole=True,
+                      not_hebrew=True, lines=[], ru_hebrew=ru, ms=round((time.time() - t0) * 1000))
+            return foreign.OTHER, []
         lines = []
         for lang, text, s0, s1 in found:
             lines.append({"lang": lang, "text": text, "ru": text if lang == "ru" else self.translator.translate_text(text, "en", "ru"),
                           "audio_s": [round(s0, 2), round(s1, 2)]})
         share = sum(l["audio_s"][1] - l["audio_s"][0] for l in lines) / max(1.0, b - a)
         score = f.lexicon.hebrew(he)
-        whole = share >= foreign.CARD_SHARE
+        whole = share >= foreign.CARD_SHARE or alien
         if whole:
             c.lang = max({l["lang"] for l in lines}, key=lambda g: sum(x["audio_s"][1] - x["audio_s"][0] for x in lines if x["lang"] == g))
-            out = ' '.join(l["ru"] for l in lines)
-        else:
-            said = {"ru": "по-русски", "en": "по-английски"}
-            out = ru + ' ' + ' '.join(f"({said[l['lang']]}: {l['text']}" + (f" → {l['ru']})" if l["lang"] == "en" else ")") for l in lines)
+        out = foreign.shown(ru, lines, share, alien)
         self.note(t="language", card=c.id, he=he, hebrew_score=round(score, 2), share=round(share, 2), whole=whole,
-                  lines=lines, ru_hebrew=ru, ms=round((time.time() - t0) * 1000))
+                  not_hebrew=alien, lines=lines, ru_hebrew=ru, ms=round((time.time() - t0) * 1000))
         return out.strip(), lines
 
     # ---- events ----
@@ -218,6 +221,7 @@ class Phrases:
     def _translate_heard(self, c, text):
         """The whole phrase as Whisper heard it, translated as the final pass translates a card (append_live._refine)."""
         text = lt.heard_fix(lt.greeting_comma(text))
+        if menu_words.ENABLED: text = menu_words.fix(text)                # Whisper mishears «אנא הקישו» too (16.12)
         pause = not lt.SENTENCE.search(text)
         if pause:
             n = len(lt.words_of(text))

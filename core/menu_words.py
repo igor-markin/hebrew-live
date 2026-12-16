@@ -13,11 +13,11 @@ EDGE = '.,?!…:;"'
 DIGITS = {w: str(d) for d, ws in enumerate(['אפס', 'אחת אחד', 'שתיים שתים שניים', 'שלוש שלושה', 'ארבע ארבעה', 'חמש חמישה חמיש',
                                             'שש שישה', 'שבע שבעה', 'שמונה', 'תשע תשעה']) for w in ws.split()}
 NUMBERS = set(DIGITS) | {'כוכבית', 'סולמית'}
-PRESS = {'קישו', 'כישו', 'קיישו', 'כיישו', 'הקיישו', 'הקייסו', 'הכישו', 'הכיישו'}
+PRESS = {'קישו', 'כישו', 'קיישו', 'כיישו', 'הקיישו', 'הקייסו', 'הכישו', 'הכיישו', 'הקישוב'}   # «אנא הקישוב כוכב»: *3555, 16.12
 # «הקיש», «הקישום»: Maccabi *3555, Pixel 28.11 («אנה הקיש ארבעה» → «Анна нажала четыре»)
 NEAR = {'הקישור', 'הקיישור', 'הקישוש', 'קישוש', 'הקשוש', 'קישור', 'כישור', 'הקיש', 'הקישום', 'קישום'}
 GLUED = {'הקישוחת': 'אחת', 'קישוחת': 'אחת', 'הקישותיים': 'שתיים'}      # «הקישו» and the number heard as one word
-PLEASE = {'אנה', 'אנאה', 'ענה', 'הענה', 'אמא', 'אימא', 'אנהג', 'ההנאה'}
+PLEASE = {'אנה', 'אנאה', 'ענה', 'הענה', 'אמא', 'אימא', 'אנהג', 'ההנאה', 'מאנה'}   # «מאנה הקיש ארבעה»: *3555, 16.12
 SPLIT = {
     'שו': {'כי', 'קי', 'הקי'},
     'ישו': {'הענק', 'ענק', 'אנהג', 'ההנהג', 'הנהג'},
@@ -33,6 +33,7 @@ FOR = {'בשירות': ('לשירות', 'בשפה'), 'ושירות': ('לשיר�
 JOINED = re.compile(r'(\S+?)-(\S+)')
 TWO_DIGITS = re.compile('[0-9]{1,2}')
 _AHEAD = r'(?=\s+(?:[0-9]{1,2}|' + '|'.join(DIGITS) + r')(?![\p{L}]))'
+_BUTTON = r'(?=\s+(?:[0-9]{1,2}|' + '|'.join(sorted(set(DIGITS) | {'כוכבית', 'סולמית'})) + r')(?![\p{L}]))'
 _START = r'(?<![\p{L}\-])'
 _END = r'(?![\p{L}0-9])'
 # Whole menu words heard as other words (Maccabi Dent, Pixel 06.12; the log review of 07.12, П1–П5, Igor's yes 07.12)
@@ -43,7 +44,18 @@ HEARD = [(re.compile(a), b) for a, b in [
     (_START + 'ה-Q0' + _END, 'הקישו 0'),
     (_START + 'ה-Q שהוא 0' + _END, 'הקישו 0'),
     (_START + 'הכי שואפס' + _END, 'הקישו 0'),
+    # Maccabi *3555, 16.12 (12:56, 13:07): only after «אנא» and before a button, so «כשהוא» stays elsewhere
+    (_START + 'אנא כי שהוא' + _BUTTON, 'אנא הקישו'),
+    (_START + 'אנא כשהוא' + _BUTTON, 'אנא הקישו'),
+    (_START + 'אנא להגישו' + _BUTTON, 'אנא הקישו'),
 ]]
+
+
+STAR = {'כוכבית', 'סולמית'}
+# The first word of «אנא הקישו N» as the recognizer writes it: «please» or «press» in their heard forms (not the short
+# pieces of SPLIT and HEARD such as «כי», «הכי», «ענק»: they are everyday words).
+LEAD = PLEASE | {'אנא', 'נא', 'אנאקי', 'אנארקי', 'ענקי', 'הענקי', 'ה-Q', 'ה-Q0'} | PRESS | NEAR | VERBS | set(GLUED) | \
+    set(SPLIT_GLUED)
 
 
 def _core(w): return w.strip(EDGE)
@@ -82,6 +94,10 @@ def fix(text):
         core = _core(word)
         if i > 0 and core in DIGITS and _core(out[i - 1]) in VERBS:
             out[i] = word.replace(core, DIGITS[core])
+        elif i > 1 and core in DIGITS and _core(out[i - 1]) in STAR and _core(out[i - 2]) in VERBS:
+            out[i] = word.replace(core, DIGITS[core])                   # «הקישו כוכבית אחת»: the button is *1
+        elif i > 0 and core == 'כוכב' and _core(out[i - 1]) in VERBS:
+            out[i] = word.replace(core, 'כוכבית')                       # «אנא הקישוב כוכב»: *3555, 16.12
         elif core.startswith('הקישו-') and core[6:] in DIGITS:
             out[i] = word.replace(core, 'הקישו-' + DIGITS[core[6:]])
     return ' '.join(out)
@@ -90,6 +106,8 @@ def fix(text):
 def button(words):
     """Whether the last of these words is the number of a menu button, with its subject before it."""
     said = fix(' '.join(words)).split(' ')
+    if len(said) >= 4 and _number(said[-1]) and _core(said[-2]) in STAR and _core(said[-3]) in VERBS:
+        said = said[:-1]                                                # «… הקישו כוכבית 1»: the star and its digit
     if len(said) >= 3 and _number(said[-1]) and _core(said[-2]) in VERBS:
         return any(_core(w) not in ('אנא', 'יש', 'נא') for w in said[:-2])
     joined = re.fullmatch(r'הקישו-(\S+)', _core(said[-1]))
@@ -99,3 +117,44 @@ def button(words):
 def number_awaited(text):
     """Whether this Hebrew ends right before a button number («…, אנא הקישו»)."""
     return _core(fix(text).split(' ')[-1]) in VERBS
+
+
+def star_open(words):
+    """Whether these words end with «הקישו כוכבית» (or סולמית) and nothing after it, not even a comma: a digit may
+    still follow («הקישו כוכבית 1»), and it belongs to the same button."""
+    said = fix(' '.join(words)).split(' ')
+    return len(said) >= 2 and _core(said[-1]) in STAR and not _tail(said[-1]) and _core(said[-2]) in VERBS
+
+
+def button_alone(words):
+    """Whether these words are only a button, «אנא הקישו 6,», closed by a mark after the number: the subject was said
+    before it (the recognizer put a full stop between them), so the button ends its card and never opens the next."""
+    said = [w for w in fix(' '.join(words)).split(' ') if w]
+    while said and _core(said[0]) in ('אנא', 'נא'): said = said[1:]
+    if not said or not _tail(said[-1]) or not _number(said[-1]): return False
+    if len(said) == 1: return _core(said[0]).startswith('הקישו-')
+    return _core(said[0]) in VERBS and all(_number(w) for w in said[1:]) and len(said) <= 3
+
+
+def lead(word):
+    """Whether a word may begin «אנא הקישו N»: «please» or «press», as heard."""
+    core = _core(word)
+    if core in LEAD or SIX.fullmatch(core): return True
+    joined = JOINED.fullmatch(core)
+    return bool(joined and (joined[1] in PRESS or joined[1] in NEAR or joined[1] in VERBS))
+
+
+def has_press(words):
+    """Whether these words already say «press» (after `fix`)."""
+    return any(_core(w) in VERBS or _core(w).startswith('הקישו-') for w in fix(' '.join(words)).split(' '))
+
+
+def number(word):
+    """Whether a word is a button's number: a digit, «כוכבית» or «סולמית»."""
+    return _number(word)
+
+
+def digit_word(word):
+    """Whether a word is a digit as said or written («אחת», «1»)."""
+    core = _core(word)
+    return core in DIGITS or TWO_DIGITS.fullmatch(core) is not None
