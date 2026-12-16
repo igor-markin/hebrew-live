@@ -32,7 +32,8 @@ and `final` (one line each) keeps working: `ru` in partial and the `card` events
 The other side's gender (new, optional): in a call the Russian of «я» and of the past tense follows the gender of
 the one speaking. By default the server guesses it from the Hebrew («אני מתקשרת») and keeps its first guess. A client
 can set it with "other_gender" in hello or with a `gender` frame: "m" or "f" pins it for the next translations (the
-Hebrew guess no longer changes it, and it wins over a phrase's own Hebrew form); null goes back to the guess. Phrases
+Hebrew guess no longer changes it; a phrase whose own Hebrew shows the gender, «אני מתקשר», still follows its Hebrew, as
+on the phone); null goes back to the guess. Phrases
 already translated are not translated again. Each change is logged in the session's JSONL. A client that sends
 nothing gets the guess, as before.
 

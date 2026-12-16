@@ -59,7 +59,8 @@ same `partial`/`final` events as before.
 The other side's gender (call mode): the Russian «я» and past tense follow the gender of the one speaking. The server
 guesses it from the Hebrew («אני מתקשרת») and keeps the first guess; a client may set it instead with
 `"other_gender": "m"|"f"|null` in `hello` or a `{"t":"gender","other":"m"|"f"|null}` frame at any time (the phone's
-👩/👨 button). A set value is pinned: the Hebrew guess no longer changes it and it wins over a phrase's own form; `null`
+👩/👨 button). A set value is pinned: the Hebrew guess no longer changes it (a phrase whose own Hebrew shows the gender still
+follows it, as on the phone); `null`
 goes back to the guess. It applies to the next translations, not to cards already shown, and each change goes into the
 session's `.jsonl` (`"t":"other_gender"`). Clients that send nothing work as before.
 
