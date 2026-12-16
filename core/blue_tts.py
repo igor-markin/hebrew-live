@@ -1,4 +1,4 @@
-"""BlueTTS / BlueV3 Hebrew speech (T-734), ported from tirgum-live-android (formerly hebrew-live-mobile) blue/BlueTts.kt, BlueG2P.kt, BlueText.kt
+"""BlueTTS / BlueV3 Hebrew speech (T-734), ported from tirgum-live-mobile (formerly hebrew-live-mobile) blue/BlueTts.kt, BlueG2P.kt, BlueText.kt
 (removed in fe62e30; upstream maxmelichov/BlueTTS `blue_onnx`, MIT; weights notmax123/BlueV3-onnx, RenikudPlus G2P).
 
 Runs with $BLUE_PY (default ~/Dev/assistant/.venv) (Python 3.14: numpy + onnxruntime), NOT the panel venv.

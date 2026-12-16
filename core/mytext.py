@@ -1,6 +1,6 @@
 """Gender rules for my Russian phrase translated into Hebrew (T-734 Direction B).
 
-Ported from tirgum-live-android (formerly hebrew-live-mobile) `live/MyText.kt` (removed in fe62e30, the 0.22-0.31 voice path) with its tests:
+Ported from tirgum-live-mobile (formerly hebrew-live-mobile) `live/MyText.kt` (removed in fe62e30, the 0.22-0.31 voice path) with its tests:
   feminine(he)   - said to a woman: «אתה» -> «את» and the verb/adjective right after it to the feminine
   me(he, gender) - my own forms after «אני»/«הייתי»: masculine for a man, feminine for a woman
   label / cut_label - the address put in front before translation and cut after («גברתי,» / «אדוני,»)
