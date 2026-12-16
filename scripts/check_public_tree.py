@@ -11,7 +11,7 @@ from pathlib import Path
 ALLOWED_ROOTS={
     '.github','.gitignore','CHANGELOG.md','CONTRIBUTING.md','PRIVACY.md','PUBLIC-MANIFEST.json',
     'README.md','LICENSE','SECURITY.md','SUPPORT.md','desktop','docs','experiments',
-    'constraints.txt','pyproject.toml','run.sh','scripts','src','tests','uv.lock',
+    'constraints.txt','core','pyproject.toml','run.sh','scripts','src','tests','uv.lock',
 }
 FORBIDDEN_PARTS={
     '.git','.venv','.cache','.local-settings','artifacts','build','dist','exports',

@@ -1,0 +1,8 @@
+# Python 3.9+ (the panel venv); blue_tts.py runs in a separate Python ($BLUE_PY) with onnxruntime
+numpy==2.0.2
+sounddevice==0.5.6
+sherpa-onnx==2.0.4
+ctranslate2==4.9.3
+tokenizers==0.22.2
+websockets==15.0.1
+pyrnnoise

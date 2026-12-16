@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Звонок — записи</title>
+<style>
+:root{--bg:#121417;--card:#1a1d22;--card2:#23272e;--fg:#eceff3;--muted:#9aa3ad;--line:#353b44;--pri:#7FB0FF;--warn:#FFD43B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:900px;margin:0 auto;padding:0 18px 40px}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.tabs{display:flex;gap:8px;padding:14px 0;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.tab{padding:10px 18px;border-radius:10px;border:2px solid var(--line);color:var(--fg);text-decoration:none;font-weight:700}
+.tab.on{border-color:var(--pri);background:#1c2b45}
+.row{display:grid;grid-template-columns:1fr auto;gap:10px 14px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.when{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.meta{color:var(--muted);font-size:15px}
+.btns{display:flex;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:6px 18px;border-radius:10px;font:600 17px inherit;font-family:inherit;cursor:pointer;border:2px solid var(--line);background:var(--card2);color:var(--fg)}
+.btn.on{border-color:var(--pri);background:#1c2b45}
+.prog{grid-column:1/-1;display:flex;align-items:center;gap:10px}
+.prog input{flex:1}
+.t{font-variant-numeric:tabular-nums;color:var(--muted);font-size:15px;min-width:7em;text-align:right}
+.tag{display:inline-block;padding:1px 9px;border-radius:999px;border:2px solid var(--warn);font-weight:700;font-size:14px}
+.empty{color:var(--muted);padding:30px 0}
+</style></head><body><main>
+<nav class="tabs"><a class="tab" href="/">🎚 Пульт</a><a class="tab on" href="/records">🎙 Записи</a></nav>
+<div id="list"></div>
+</main>
+<audio id="au" preload="none"></audio>
+<script>
+const $=id=>document.getElementById(id),au=$('au');let cur=null,known='';
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+const when=t=>new Date(t*1000).toLocaleString('ru-RU',{timeZone:'Asia/Jerusalem',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function render(list){
+ if(!list.length){$('list').innerHTML='<div class="empty">Записей пока нет. Нажми «⏺ Запись» на вкладке «Пульт».</div>';return}
+ $('list').innerHTML=list.map((r,i)=>`<div class="row" data-n="${r.name}">
+  <div><div class="when">${when(r.t)}${r.busy?' <span class="tag">⏺ идёт запись</span>':''}</div><div class="meta">${fmt(r.dur)} · ${r.ch==1?'моно':'стерео, играет в оба уха'} · ${r.name}</div></div>
+  <div class="btns"><button class="btn" data-play="${r.name}"${r.busy?' disabled':''}>▶ Слушать</button><button class="btn" onclick="fetch('/wav?reveal=1&name=${encodeURIComponent(r.name)}')">📂 Показать в Finder</button></div>
+  <div class="prog"><input type="range" min="0" max="${r.dur||1}" step="0.1" value="0" data-seek="${r.name}" aria-label="Позиция"><span class="t" data-t="${r.name}">0:00 / ${fmt(r.dur)}</span></div></div>`).join('');
+ paint()}
+function paint(){document.querySelectorAll('[data-play]').forEach(b=>{const on=cur===b.dataset.play&&!au.paused;b.classList.toggle('on',on);b.textContent=on?'⏸ Пауза':'▶ Слушать'})}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-play]');if(!b)return;const n=b.dataset.play;
+ if(cur===n){au.paused?au.play():au.pause()}else{cur=n;au.src='/wav?name='+encodeURIComponent(n);au.play()}});
+document.addEventListener('input',e=>{const s=e.target.dataset.seek;if(!s)return;if(cur!==s){cur=s;au.src='/wav?name='+encodeURIComponent(s)}au.currentTime=+e.target.value;au.play()});
+['play','pause','ended'].forEach(ev=>au.addEventListener(ev,paint));
+au.addEventListener('timeupdate',()=>{if(!cur)return;const s=document.querySelector(`[data-seek="${cur}"]`),t=document.querySelector(`[data-t="${cur}"]`);
+ if(s&&document.activeElement!==s)s.value=au.currentTime;if(t)t.textContent=fmt(au.currentTime)+' / '+fmt(au.duration||+s.max)});
+function load(){fetch('/api/records').then(r=>r.json()).then(l=>{const k=JSON.stringify(l.map(r=>[r.name,r.dur,r.busy]));if(k!==known){known=k;render(l)}})}
+load();setInterval(load,3000);
+</script></body></html>
