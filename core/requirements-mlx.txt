@@ -1,0 +1,8 @@
+# Whisper's final pass (final_asr.py) runs in its own Python with MLX, not in the server's venv (README.md: "Whisper").
+# Apple Silicon only. mlx-whisper also pulls torch, numba and scipy (about 1 GB); final_asr.py uses only its MLX parts.
+mlx==0.32.5
+mlx-metal==0.32.5
+mlx-whisper==0.4.3
+numpy==2.5.5
+tiktoken==0.14.0
+huggingface-hub==2.7.0
