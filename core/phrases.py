@@ -37,7 +37,7 @@ class Phrases:
         self.samples = 0; self.arrivals = []; self.arrival_t = []     # audio seconds at each chunk's end -> when it came
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
         self.clock = None
-        self.other = None                                             # the other side's gender as heard
+        self.other = None                                             # the other side's gender as heard, or as the client set it
         self.mt = clause_mt.ClauseMt(translator, trace=lambda d: self._trace(d.get("ev", "mt"), d),
                                      genders=self._genders, on_speaker=self._speaker)
         # join 0: a pause closes the card at once. The phone holds a card open for a word within 0.5 s of its last one
@@ -72,6 +72,14 @@ class Phrases:
 
     def _speaker(self, g):
         if self.other is None: self.other = g
+
+    def set_other(self, g, why="client"):
+        """The other side's gender from the client (the 👩/👨 button): "m" or "f" pins it for the next translations (the
+        Hebrew guess sets it only while it is None), None goes back to the guess. Cards already translated stay as they are."""
+        g = g if g in ("m", "f") else None
+        was = self.other
+        self.other = g
+        self.note(t="other_gender", other=g, was=was, why=why)
 
     # ---- audio ----
     def audio(self, y):
