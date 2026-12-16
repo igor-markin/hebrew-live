@@ -51,6 +51,10 @@ HEARD = [(re.compile(a), b) for a, b in [
     # Whisper's forms of «אנא הקישו» (*3555, 16.12, replays of 12:56 and 13:07)
     (_START + 'אנא ה?גישו' + _BUTTON, 'אנא הקישו'),
     (_START + 'נענק איש' + _BUTTON, 'אנא הקישו'),
+    # Phone menu, 16.12: zipformer's and Whisper's forms
+    (_START + 'ענק אישור' + _BUTTON, 'אנא הקישו'),
+    (_START + 'אנא (?:תשעו|הרגישו|כשו)' + _BUTTON, 'אנא הקישו'),
+    (_START + 'נע להקיש' + _END, 'נא להקיש'),
 ]]
 
 
@@ -150,6 +154,11 @@ def lead(word):
 def has_press(words):
     """Whether these words already say «press» (after `fix`)."""
     return any(_core(w) in VERBS or _core(w).startswith('הקישו-') for w in fix(' '.join(words)).split(' '))
+
+
+def presses(text):
+    """How many times this Hebrew says «press» (after `fix`)."""
+    return sum(1 for w in fix(text).split(' ') if _core(w) in VERBS or _core(w).startswith('הקישו-'))
 
 
 def number(word):

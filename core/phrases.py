@@ -30,6 +30,11 @@ def recognizer():
                                    rule3_min_utterance_length=30.0)
 
 
+
+def covered(pieces):
+    """Seconds that foreign.Check pieces (lang, text, start, end) cover."""
+    return sum(p[3] - p[2] for p in pieces)
+
 class Phrases:
     """`emit(event)` gets the client's JSON events; `note(**fields)` writes the session log. `rec`: the shared recognizer,
     `asr_lock` guards it; `translator`: the shared clause_mt.Translator. `wall()` is the clock events are stamped with."""
@@ -146,6 +151,12 @@ class Phrases:
         except Exception as e:
             self.note(t="err", msg=f"language check: {e}"); return ru, []
         alien = foreign.not_hebrew(f.lexicon, he)
+        if alien and covered(found) < foreign.CARD_SHARE * (b - a):
+            try:
+                again = f.heard_between_pauses(audio, a)
+                if covered(again) > covered(found): found = again
+            except Exception as e:
+                self.note(t="err", msg=f"language check by pauses: {e}")
         if not found:
             if not alien: return ru, []
             self.note(t="language", card=c.id, he=he, hebrew_score=round(f.lexicon.hebrew(he), 2), share=0.0, whole=True,
@@ -220,6 +231,8 @@ class Phrases:
         ok, why, d = final_asr.decide(he, heard, f.max_cer)
         log["cer"] = None if d is None else round(d, 3)
         if ok and final_asr.norm(heard) == final_asr.norm(he): ok, why = False, "same"
+        if ok and menu_words.ENABLED and menu_words.presses(heard) < menu_words.presses(he):
+            ok, why = False, "menu"     # Whisper lost a «press» that the draft had (phone menu, 16.12)
         ru = ""
         if ok:
             ru = self._translate_heard(c, heard)

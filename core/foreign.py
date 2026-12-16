@@ -26,6 +26,7 @@ setup-translator.sh). Without them the check is off.
 """
 import os
 
+import numpy as np
 import regex as re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +35,10 @@ MIN_KNOWN = 0.7
 HEBREW_BELOW = 0.8
 CARD_SHARE = 0.5
 NOT_HEBREW = 0.4
+RATE = 16000
+PAUSE_S = 0.2        # stretches for heard_between_pauses
+QUIET_DB = 30
+MIN_STRETCH_S = 1.0
 MENU_HEBREW = 0.6    # below this a phrase is not taken for a Hebrew menu item waiting for its button (append_live)
 OTHER = "[другой язык]"
 PREFIXES = "ובלמהשכ"
@@ -76,6 +81,26 @@ class Lexicon:
         ws = [w for w in WORD.findall(text) if not w.isdigit()]
         if not ws: return 1.0
         return sum(1 for w in ws if self.known("he", w)) / len(ws)
+
+
+def stretches(audio, rate=None):
+    """[(start, end)] sample ranges of speech in `audio` split at pauses of PAUSE_S or longer: frames of 20 ms quieter than
+    the loudest by QUIET_DB (and 6 dB above the quietest tenth); stretches shorter than MIN_STRETCH_S join the next."""
+    rate = rate or RATE; f = rate // 50; n = len(audio) // f
+    if n < 10: return [(0, len(audio))]
+    db = 10 * np.log10(np.mean(np.asarray(audio[:n * f], np.float64).reshape(n, f) ** 2, axis=1) + 1e-10)
+    quiet = db < max(db.max() - QUIET_DB, np.percentile(db, 10) + 6)
+    cuts = []; s = None
+    for i, q in enumerate(list(quiet) + [False]):
+        if q and s is None: s = i
+        elif not q and s is not None:
+            if i - s >= PAUSE_S * 50 and s > 0 and i < n: cuts.append(((s + i) // 2) * f)
+            s = None
+    out = []; a = 0
+    for c in cuts + [len(audio)]:
+        if c - a >= MIN_STRETCH_S * rate or c == len(audio): out.append((a, c)); a = c
+    if len(out) > 1 and out[-1][1] - out[-1][0] < MIN_STRETCH_S * rate: out[-2:] = [(out[-2][0], out[-1][1])]
+    return out
 
 
 def script(text):
@@ -141,6 +166,19 @@ class Check:
 
     def suspect(self, hebrew):
         return len(WORD.findall(hebrew)) < 2 or self.lexicon.hebrew(hebrew) < HEBREW_BELOW
+
+    def heard_between_pauses(self, audio, offset):
+        """`heard`, again on each stretch of speech between pauses, for a phrase that is not Hebrew. A window that starts in
+        a third language makes the recognizer write it in Latin letters and drop what follows (phone menu, 16.12: an Arabic
+        then a Russian prompt gave no Russian; the Russian stretch alone was heard right)."""
+        out = []
+        for s, e in stretches(audio):
+            for p in self.heard(audio[s:e], offset + s / RATE):
+                if out and out[-1][0] == p[0] and p[2] - out[-1][3] < 1.0:
+                    out[-1] = (p[0], out[-1][1] + " " + p[1], out[-1][2], p[3])
+                else:
+                    out.append(p)
+        return out
 
     def heard(self, audio, offset):
         """English and Russian pieces in 16 kHz `audio` that starts at `offset` s."""

@@ -4,6 +4,8 @@
 """
 import unittest
 
+import numpy as np
+
 import append_live, foreign, menu_words
 from clause_mt import Result
 
@@ -102,7 +104,8 @@ class MenuWords(unittest.TestCase):
 class HeardPress(unittest.TestCase):
     """«אנא הקישו» as the recognizers wrote it on a menu (synthetic sentences): only before a button number."""
     FORMS = ["אנא הקישור", "אנא כישור", "אנא כשהוא", "אנא כי שהוא", "אנארקי שהוא", "ענקי שהוא", "ענה כישו",
-             "אנא להגישו", "אנא קישו", "מאנה הקיש", "אנא קישור", "אנא הקישוב", "אנא גישו", "אנא הגישו", "נענק איש"]
+             "אנא להגישו", "אנא קישו", "מאנה הקיש", "אנא קישור", "אנא הקישוב", "אנא גישו", "אנא הגישו", "נענק איש",
+             "ענק אישור", "אנא תשעו", "אנא הרגישו", "אנא כשו"]
 
     def test_before_a_button(self):
         for form in self.FORMS:
@@ -114,12 +117,35 @@ class HeardPress(unittest.TestCase):
         self.assertEqual(menu_words.fix("להזמנת תרופות, אנא הקישוב כוכב"), "להזמנת תרופות, אנא הקישו כוכבית")
 
     def test_ordinary_words_stay(self):
-        for text in ("שלחתי קישור לאתר", "אנא כשהוא מגיע תתקשרו", "כי שהוא אחד מהם", "אנא להגישו מחר", "ראיתי כוכב", "אנא הגישו את הטופס", "נענק איש גבוה"):
+        for text in ("שלחתי קישור לאתר", "אנא כשהוא מגיע תתקשרו", "כי שהוא אחד מהם", "אנא להגישו מחר", "ראיתי כוכב", "אנא הגישו את הטופס", "נענק איש גבוה",
+                     "ענק אישור מהבנק", "אנא הרגישו בנוח"):
             self.assertEqual(menu_words.fix(text), text)
 
     def test_heard_button_closes_its_item(self):
         cards = Stream().say("למוקד המידע, אנא כשהוא 2, לייעוץ רפואי, אנא כי שהוא 3, לתרופות, אנא קישו 4.").cards()
         self.assertEqual(cards, ["למוקד המידע, אנא כשהוא 2,", "לייעוץ רפואי, אנא כי שהוא 3,", "לתרופות, אנא קישו 4."])
+
+    def test_please_press_again(self):
+        self.assertEqual(menu_words.fix("לשירות לקוחות, נע להקיש שנית"), "לשירות לקוחות, נא להקיש שנית")
+
+    def test_presses(self):
+        self.assertEqual(menu_words.presses("אנא קישו אחת."), 1)
+        self.assertEqual(menu_words.presses("ענק אישור אחת."), 1)
+        self.assertEqual(menu_words.presses("ענק גדול אחד."), 0)
+
+
+class Stretches(unittest.TestCase):
+    def test_split_at_pauses(self):
+        rate = 16000; t = np.arange(int(1.5 * rate)) / rate
+        tone = (0.3 * np.sin(2 * np.pi * 300 * t)).astype(np.float32); gap = np.zeros(int(0.4 * rate), np.float32)
+        parts = foreign.stretches(np.concatenate([tone, gap, tone, gap, tone]))
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(foreign.stretches(tone), [(0, len(tone))])
+
+    def test_short_stretch_joins(self):
+        rate = 16000; t = np.arange(int(0.4 * rate)) / rate
+        tone = (0.3 * np.sin(2 * np.pi * 300 * t)).astype(np.float32); gap = np.zeros(int(0.4 * rate), np.float32)
+        self.assertEqual(len(foreign.stretches(np.concatenate([tone, gap, tone, gap, tone]))), 1)
 
 
 class NotHebrew(unittest.TestCase):
