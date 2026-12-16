@@ -102,7 +102,7 @@ class MenuWords(unittest.TestCase):
 class HeardPress(unittest.TestCase):
     """«אנא הקישו» as the recognizers wrote it on a menu (synthetic sentences): only before a button number."""
     FORMS = ["אנא הקישור", "אנא כישור", "אנא כשהוא", "אנא כי שהוא", "אנארקי שהוא", "ענקי שהוא", "ענה כישו",
-             "אנא להגישו", "אנא קישו", "מאנה הקיש", "אנא קישור", "אנא הקישוב"]
+             "אנא להגישו", "אנא קישו", "מאנה הקיש", "אנא קישור", "אנא הקישוב", "אנא גישו", "אנא הגישו", "נענק איש"]
 
     def test_before_a_button(self):
         for form in self.FORMS:
@@ -114,7 +114,7 @@ class HeardPress(unittest.TestCase):
         self.assertEqual(menu_words.fix("להזמנת תרופות, אנא הקישוב כוכב"), "להזמנת תרופות, אנא הקישו כוכבית")
 
     def test_ordinary_words_stay(self):
-        for text in ("שלחתי קישור לאתר", "אנא כשהוא מגיע תתקשרו", "כי שהוא אחד מהם", "אנא להגישו מחר", "ראיתי כוכב"):
+        for text in ("שלחתי קישור לאתר", "אנא כשהוא מגיע תתקשרו", "כי שהוא אחד מהם", "אנא להגישו מחר", "ראיתי כוכב", "אנא הגישו את הטופס", "נענק איש גבוה"):
             self.assertEqual(menu_words.fix(text), text)
 
     def test_heard_button_closes_its_item(self):
