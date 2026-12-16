@@ -90,6 +90,12 @@ drafts. Whisper's text and a new Bergamot translation replace the zipformer's wh
   breath («תודה רבה»);
 - Whisper's text is within `TIRGUM_FINAL_MAX_CER` (0.5, character error rate) of the zipformer's.
 
+Whisper hears a card with a margin of audio around it, so words of the neighbouring cards can get in. `final_asr.trim`
+drops them before the checks. It uses Whisper's word times (cross-attention alignment, about 10 ms) and the neighbours'
+texts. At the end it drops words after the zipformer's last word of the card, because they belong to the next card;
+at the start, the previous card's words. Words before the zipformer's first word stay, since the zipformer may have
+lost them.
+
 Such events carry `"asr": "whisper"`. Clients that do not know the field ignore it. Each try goes to the session's
 `.jsonl` as `final_asr`: both texts, both translations, the CER, the milliseconds, and why Whisper's text was not taken
 (`short`, `far`, `same`, `empty`, `mt`, `error`).
