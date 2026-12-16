@@ -1,0 +1,120 @@
+"""English and Russian in a Hebrew call: a port of the check of Hebrew Live for Android's live/Foreign.kt (0.35.0; Igor
+28.11: «У меня либо иврит в трубке, либо английский, либо русский»).
+
+Phone menus say «для обслуживания на русском языке нажмите 9» in Russian; the Hebrew recognizer writes that as Hebrew
+nonsense («גלאבסלורי מרוסקי»), and the translator makes it «Глабслори Руски». When a phrase's Hebrew does not look like
+Hebrew (fewer than HEBREW_BELOW of its words are real Hebrew words), its audio goes to the English/Russian recognizer
+(NeMo Parakeet TDT v3, models/parakeet). On Hebrew audio that one writes the Hebrew in Latin or Cyrillic letters or makes
+up a phrase, and most of its words are in no dictionary; a piece counts as English or Russian when it has MIN_WORDS
+words and MIN_KNOWN of them are real words of that language (the phone also asks for a sure model, a mean token
+log-probability of -0.4; sherpa-onnx's Python API gives none for this model, so that test is not made here).
+
+A phrase is Russian or English when such pieces cover CARD_SHARE of its time (the phone also when its Hebrew scores below
+0.5; without the log-probabilities that took Hebrew phrases here, so not on the Mac): its text
+is then the Russian as heard, or the English translated. Otherwise the Hebrew is translated and the foreign pieces
+follow it as «(по-русски: …)», «(по-английски: … → …)».
+
+The word lists (the most frequent words of each language, FrequencyWords by Hermit Dave, CC BY-SA 4.0) are Hebrew Live
+for Android's assets/lex/{he,ru,en}.txt, read from TIRGUM_LEX (default core/lex/, not in the repository:
+setup-translator.sh). Without them the check is off.
+"""
+import os
+
+import regex as re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MIN_WORDS = 3
+MIN_KNOWN = 0.7
+HEBREW_BELOW = 0.8
+CARD_SHARE = 0.5
+PREFIXES = "ובלמהשכ"
+WORD = re.compile(r"[\p{L}\p{Nd}]+(?:['’][\p{L}]+)?")
+CYRILLIC = re.compile("[а-яёА-ЯЁ]")
+LATIN = re.compile("[a-zA-Z]")
+END = {".", "?", "!"}
+
+
+class Lexicon:
+    def __init__(self, words):
+        self.words = words
+
+    @staticmethod
+    def load(folder=None):
+        folder = folder or os.environ.get("TIRGUM_LEX") or os.path.join(HERE, "lex")
+        words = {}
+        for lang in ("he", "ru", "en"):
+            p = os.path.join(folder, f"{lang}.txt")
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8") as f: words[lang] = {l.strip().lower() for l in f if l.strip()}
+        return Lexicon(words) if len(words) == 3 else None
+
+    def known(self, lang, word):
+        w = word.lower(); s = self.words.get(lang)
+        if not s: return False
+        if w in s: return True
+        if lang == "he":
+            for i in (1, 2):
+                if len(w) - i >= 2 and all(c in PREFIXES for c in w[:i]) and w[i:] in s: return True
+        return False
+
+    def share(self, lang, text):
+        ws = WORD.findall(text)
+        if not ws: return None
+        return sum(1 for w in ws if w.isdigit() or self.known(lang, w)) / len(ws)
+
+    def hebrew(self, text):
+        """How much the Hebrew recognizer's text looks like Hebrew: the share of real Hebrew words (1 with none)."""
+        ws = [w for w in WORD.findall(text) if not w.isdigit()]
+        if not ws: return 1.0
+        return sum(1 for w in ws if self.known("he", w)) / len(ws)
+
+
+def script(text):
+    if CYRILLIC.search(text): return "ru"
+    if LATIN.search(text): return "en"
+    return None
+
+
+def speech(tokens, times, offset, lexicon):
+    """[(lang, text, start, end)]: the English and Russian pieces of what the recognizer heard (cut at sentence ends and
+    where the alphabet changes), neighbours in the same language joined."""
+    pieces = []; cur = None
+    for i, tok in enumerate(tokens):
+        t = times[i] if i < len(times) else (times[-1] if times else 0.0)
+        lang = script(tok)
+        if cur is not None and lang and cur["lang"] and lang != cur["lang"] and tok.startswith(" "):
+            pieces.append(cur); cur = None
+        if cur is None: cur = {"start": t, "last": t, "tokens": [], "lang": None}
+        cur["tokens"].append(tok); cur["last"] = t
+        if lang and cur["lang"] is None: cur["lang"] = lang
+        if tok.strip() in END: pieces.append(cur); cur = None
+    if cur is not None: pieces.append(cur)
+    out = []
+    for p in pieces:
+        text = ''.join(p["tokens"]).strip()
+        words = len(WORD.findall(text))
+        known = lexicon.share(p["lang"], text) if p["lang"] else 0.0
+        if not p["lang"] or words < MIN_WORDS or (known or 0.0) < MIN_KNOWN: continue
+        s = [p["lang"], text, offset + p["start"], offset + p["last"] + .3]
+        if out and out[-1][0] == s[0] and s[2] - out[-1][3] < 1.0:
+            out[-1] = [s[0], out[-1][1] + " " + s[1], out[-1][2], s[3]]
+        else:
+            out.append(s)
+    return [tuple(x) for x in out]
+
+
+class Check:
+    """The English/Russian recognizer and the word lists, shared by the sessions (`lock` guards the recognizer)."""
+
+    def __init__(self, recognizer, lexicon, lock):
+        self.rec, self.lexicon, self.lock = recognizer, lexicon, lock
+
+    def suspect(self, hebrew):
+        return len(WORD.findall(hebrew)) < 2 or self.lexicon.hebrew(hebrew) < HEBREW_BELOW
+
+    def heard(self, audio, offset):
+        """English and Russian pieces in 16 kHz `audio` that starts at `offset` s."""
+        with self.lock:
+            st = self.rec.create_stream(); st.accept_waveform(16000, audio); self.rec.decode_stream(st)
+            r = st.result
+            return speech(list(r.tokens), list(r.timestamps), offset, self.lexicon)

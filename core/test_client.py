@@ -21,7 +21,7 @@ def load16k(path):
 
 
 async def main(path, url, fast):
-    pcm = load16k(path); finals = []
+    pcm = load16k(path); finals = []; seen = {"partial": 0, "card": 0, "draft": 0}
     async with websockets.connect(url, additional_headers={"X-Tirgum-Device": "test"}) as ws:
         await ws.send(json.dumps({"t": "hello", "device": "test", "mode": "call"}))
 
@@ -29,7 +29,11 @@ async def main(path, url, fast):
             async for m in ws:
                 d = json.loads(m)
                 if d["t"] == "final":
-                    finals.append(d); print(f"[{d['id']}] {d['he']}\n     {d['ru']}  (+{d['t_ru'] - d['t_voice_end']:.2f}s)", flush=True)
+                    finals.append(d)
+                    print(f"[{d['id']}] {d['he']}\n     {d['ru']}  (+{d['t_ru'] - d['t_voice_end']:.2f}s {d.get('reason') or ''})", flush=True)
+                elif d["t"] in seen:
+                    seen[d["t"]] += 1
+                    if d["t"] == "partial" and d.get("ru"): seen["draft"] += 1
                 elif d["t"] in ("ready", "busy", "err", "loading"):
                     print(d, flush=True)
         r = asyncio.create_task(reader())
@@ -38,8 +42,8 @@ async def main(path, url, fast):
             await ws.send(pcm[i:i + 1600].tobytes())
             if not fast: await asyncio.sleep(max(0, t0 + (i + 1600) / 16000 - time.time()))
         await ws.send(np.zeros(16000 * 2, "<i2").tobytes())       # 2 s of silence closes the last phrase
-        await asyncio.sleep(4); r.cancel()
-    print(f"{len(finals)} phrase(s)")
+        await asyncio.sleep(5); r.cancel()
+    print(f"{len(finals)} phrase(s); {seen['partial']} partial ({seen['draft']} with a draft translation), {seen['card']} card events")
 
 
 if __name__ == "__main__":

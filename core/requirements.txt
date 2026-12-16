@@ -6,3 +6,4 @@ ctranslate2==4.9.3
 tokenizers==0.22.2
 websockets==15.0.1
 pyrnnoise
+regex==2026.1.15
