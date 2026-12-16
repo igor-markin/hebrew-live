@@ -9,7 +9,7 @@ import bisect, os, time
 
 import numpy as np
 
-import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, weekday_guard, xl_worker
+import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
@@ -53,6 +53,8 @@ class Phrases:
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
         self.clock = None
         self.other = None                                             # the other side's gender as heard, or as the client set it
+        self.pinned = False                                           # the client set it: no guess changes it
+        self.doubt = None                                             # a different gender heard once by the voice, not yet taken
         self.mt = clause_mt.ClauseMt(translator, trace=lambda d: self._trace(d.get("ev", "mt"), d),
                                      genders=self._genders, on_speaker=self._speaker)
         # join 0: a pause closes the card at once. The phone holds a card open for a word within 0.5 s of its last one
@@ -87,14 +89,34 @@ class Phrases:
         return (self.other, ME, True) if self.mode == "call" else (None, None, False)
 
     def _speaker(self, g):
-        if self.other is None: self.other = g
+        """The Hebrew showed the speaker's gender («אני מתקשרת»): taken at once unless the client pinned one."""
+        if not self.pinned and g in ("m", "f") and g != self.other: self._guess(g, "text")
+
+    def _voice(self, c):
+        """The pitch of the closed card's voice (voice_pitch): the first guess is taken at once, a change only when two
+        cards in a row say so (one odd card, a cough or a child, does not switch the call)."""
+        if self.mode != "call" or self.pinned or c.lang != "he": return
+        g, hz = voice_pitch.gender(self._span_audio(c)[2])
+        self._trace("pitch", {"card": c.id, "hz": None if hz is None else round(hz), "gender": g})
+        if g is None: return
+        if g == self.other: self.doubt = None; return
+        if self.other is None or self.doubt == g: self._guess(g, "voice", hz)
+        else: self.doubt = g
+
+    def _guess(self, g, why, hz=None):
+        was = self.other
+        self.other = g; self.doubt = None
+        self.note(t="other_gender", other=g, was=was, why=why, **({"hz": round(hz)} if hz else {}))
+        self.emit({"t": "gender", "other": g, "auto": True, "why": why})
 
     def set_other(self, g, why="client"):
         """The other side's gender from the client (the 👩/👨 button): "m" or "f" pins it for the next translations (the
         Hebrew guess sets it only while it is None), None goes back to the guess. Cards already translated stay as they are."""
         g = g if g in ("m", "f") else None
         was = self.other
-        self.other = g
+        self.pinned = g is not None
+        self.other = g if g is not None else was     # back to auto: the last guess goes on until the voice says otherwise
+        self.doubt = None
         self.note(t="other_gender", other=g, was=was, why=why)
 
     # ---- audio ----
@@ -262,6 +284,8 @@ class Phrases:
         if c.closed and c.id not in self.card_ends:
             self.card_ends[c.id] = c.last_end()
             if len(self.card_ends) > 8: self.card_ends.pop(min(self.card_ends))
+        if c.settled and not c.sent_final and not hasattr(c, "pitch"):
+            c.pitch = True; self._voice(c)            # before the final translation: it follows the gender heard
         if self.final is not None and c.settled and not c.sent_final and not hasattr(c, "heard"):
             self._hear_again(c)                       # before the card's last `card` and its `final`: they carry this text
         he = getattr(c, "heard", None) or c.hebrew_text(); ru = c.russian_text()
