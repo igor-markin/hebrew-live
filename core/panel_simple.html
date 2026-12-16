@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Звонок — пульт</title>
+<style>
+:root{--bg:#121417;--card:#1a1d22;--card2:#23272e;--fg:#eceff3;--muted:#9aa3ad;--line:#353b44;--pri:#7FB0FF;--warn:#FFD43B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1180px;margin:0 auto;padding:0 18px 40px}
+button,select,input{font-family:inherit}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.row2{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:6px 16px;border-radius:10px;font:600 17px inherit;cursor:pointer;border:2px solid var(--line);background:var(--card2);color:var(--fg)}
+.btn.on{border-color:var(--pri);background:#1c2b45;font-weight:800}
+.btn.warn{border-color:var(--warn)}
+.btn.sq{width:46px;justify-content:center;padding:0;font-size:24px;flex:none}
+.btn.small{min-height:38px;font-size:15px;padding:4px 12px}
+.btn.big{min-height:56px;font-size:21px;padding:6px 24px;border-width:3px}
+.btn.big.warn{background:#3a3217}
+.big-t{font-size:21px}
+.top .btn:not(.big){font-size:16px}
+.time{font-variant-numeric:tabular-nums;font-weight:700}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:16px}
+@media(max-width:900px){.cols{grid-template-columns:1fr}}
+.col{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 18px 14px}
+h2{font-size:24px;margin:14px 0 6px}
+.grp{border-top:1px solid var(--line);padding:12px 0 6px}
+.grp:first-of-type{border-top:0}
+.gh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.gt{font-weight:700}
+.sub{margin:10px 0 4px 0;padding-left:14px;border-left:3px solid var(--line)}
+.lab{color:var(--muted);font-size:15px;margin:8px 0 4px}
+.num{display:flex;align-items:center;gap:8px}
+.num input[type=range]{flex:1;min-width:60px;height:30px}
+.num input[type=number]{width:4.8em;min-height:46px;font:700 18px inherit;text-align:right;border-radius:10px;border:2px solid var(--line);background:var(--card2);color:var(--fg);padding:0 6px;font-variant-numeric:tabular-nums;flex:none}
+.unit{min-width:2.4em;color:var(--muted);font-size:15px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+select{min-height:46px;font-size:16px;border-radius:10px;background:var(--card2);color:var(--fg);border:2px solid var(--line);padding:0 10px;max-width:15em}
+.meter{display:grid;grid-template-columns:8.5em 1fr 6.5em;gap:10px;align-items:center;margin:6px 0;font-size:15px}
+.bar{height:14px;background:var(--card2);border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.bar>div{height:100%;background:var(--pri);width:0}
+.mv{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:2px 10px;border-radius:999px;border:2px solid var(--muted);font-weight:700;font-size:15px}
+.tag.warn{border-color:var(--warn)}
+.status{padding:12px 0;font-variant-numeric:tabular-nums}
+a{color:var(--pri)}
+.hint{color:var(--muted);font-size:14px}
+</style></head><body><main>
+<nav style="display:flex;gap:8px;padding:12px 0 0"><a href="/" style="padding:8px 16px;border-radius:10px;border:2px solid var(--pri);background:#1c2b45;color:var(--fg);text-decoration:none;font-weight:700">🎚 Пульт</a><a href="/records" style="padding:8px 16px;border-radius:10px;border:2px solid var(--line);color:var(--fg);text-decoration:none;font-weight:700">🎙 Записи</a></nav>
+<div class="top">
+  <button class="btn big" id="recBtn" onclick="recToggle()"></button><span class="time big-t" id="recTime"></span>
+  <span class="hint">Записывать:</span><span class="seg" id="recWhat"></span>
+  <span style="flex:1"></span>
+  <button class="btn" onclick="loadPreset()">⭐ Мой пресет</button>
+  <button class="btn" onclick="savePreset()">💾 Сохранить как мой пресет</button> <span id="presetMsg"></span>
+  <span id="resetBox"></span>
+  <button class="btn" onclick="act('/restart')">⟳ Перезапустить звук</button>
+</div>
+
+
+<section class="col" id="xlBox" style="margin-bottom:18px">
+ <h2>🗣 Перевод</h2>
+ <div class="grp"><div class="gt">Режим</div><div class="seg" style="margin-top:6px"><button class="btn" data-mode="0">📞 Звонок</button><button class="btn" data-mode="1">🎙 Встреча</button></div>
+  <div id="meetBox" style="margin-top:8px">
+   <span class="hint">Встреча: иврит людей в комнате → русский тебе в наушники; твой русский → иврит в динамик. Телефон не трогается. Запись идёт всегда.</span>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px">
+    <label>🎙 Микрофон комнаты<br><select data-dev="in" id="dev_meet_in"></select></label>
+    <label>🔊 Динамик для иврита<br><select data-dev="out" id="dev_meet_out"></select></label></div>
+   <div id="meetVol"></div><div id="meetStat" class="hint"></div></div></div>
+ <div class="grp"><div class="gh"><span class="gt">🎧 Собеседник → мне: иврит → русский</span><span id="xlTog"></span></div>
+  <span class="hint" id="xlStat"></span></div>
+ <div class="grp"><div class="gh"><span class="gt">🎤 Я → собеседнику: русский → иврит</span><span id="xlTogB"></span></div>
+  <div id="xlBWarn" style="margin-top:6px"></div></div>
+ <div id="xlVol"></div>
+ <div class="grp"><div class="gt">Я</div><div class="seg" style="margin-top:6px"><button class="btn" data-g="me_fem" data-v="0">👨 мужчина</button><button class="btn" data-g="me_fem" data-v="1">👩 женщина</button></div></div>
+ <div class="grp"><div class="gt">Собеседник</div><div class="seg" style="margin-top:6px"><button class="btn" data-g="peer_fem" data-v="0">👨 мужчина</button><button class="btn" data-g="peer_fem" data-v="1">👩 женщина</button></div>
+  <span class="hint">род в моём переводе на иврит: «ты» → «את» для женщины</span></div>
+ <div class="grp"><div class="gh"><span class="gt">Обратный перевод моих фраз (проверка смысла)</span><span id="xlTogBack"></span></div></div>
+ <div class="grp"><div class="gt">Текст разговора</div>
+  <div id="xlLines" style="max-height:420px;overflow-y:auto;margin-top:8px"></div>
+  <div id="xlPart" dir="rtl" style="font-size:20px;min-height:30px;opacity:.75;margin-top:6px"></div></div>
+</section>
+
+<div class="cols">
+ <section class="col" id="colP"><h2>🎧 Собеседник</h2></section>
+ <section class="col" id="colM"><h2>🎤 Мой голос</h2></section>
+</div>
+
+<div class="col" style="margin-top:18px">
+  <div class="meter"><span>С телефона</span><div class="bar"><div id="b_pi"></div></div><span class="mv" id="l_pi"></span></div>
+  <div class="meter"><span>В наушники</span><div class="bar"><div id="b_po"></div></div><span class="mv" id="l_po"></span></div>
+  <div class="meter"><span>Мой микрофон</span><div class="bar"><div id="b_mi"></div></div><span class="mv" id="l_mi"></span></div>
+  <div class="meter"><span>В телефон</span><div class="bar"><div id="b_mo"></div></div><span class="mv" id="l_mo"></span></div>
+  <div class="grp"><div class="gh"><span class="gt">Буфер</span><span class="hint">меньше — меньше задержка, больше — меньше обрывов</span></div><div class="seg" id="bs" style="margin-top:8px"></div></div>
+  <div class="grp"><div class="gt">Устройства</div><span class="hint">смена — звук перезапустится на секунду</span>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px">
+   <label>Вход с телефона<br><select data-dev="in" id="dev_phone_in"></select></label><label>Выход в наушники<br><select data-dev="out" id="dev_phone_out"></select></label>
+   <label>Мой микрофон<br><select data-dev="in" id="dev_mic_in"></select></label><label>Выход в телефон<br><select data-dev="out" id="dev_mic_out"></select></label></div></div>
+  <div class="status" id="status"></div>
+</div>
+
+</main>
+<script>
+const $=id=>document.getElementById(id);let S={};
+// numeric: key -> [label, min, max, step, unit]
+const NUM={
+ p_gain:['Громкость',0,20,0.1,'×'], p_rnmix:['Сила',0,100,1,'%'], p_dfn:['Предел подавления',6,100,1,'дБ'], p_nr:['Сила',0,100,1,'%'], p_gate:['Порог',-80,-30,1,'дБ'],
+ p_low:['Срезать ниже',0,300,10,'Гц'], p_ss:['Сила',0,200,5,'%'], p_gth:['Порог',-80,-20,1,'дБ'], p_ex:['Сила',0,100,1,'%'], p_aec_str:['Сила',1,10,1,''], p_pres:['Присутствие 2,5 кГц',0,6,0.5,'дБ'],
+ p_comp:['Компрессор: выравнивает громкость',0,100,1,'%'],
+ m_vol:['Громкость в телефон',0,50,1,'%'], m_pre:['Усиление микрофона',1,10,0.1,'×'], m_rnmix:['Сила',0,100,1,'%'], m_dfn:['Предел подавления',6,100,1,'дБ'], m_nr:['Сила',0,100,1,'%'], m_gate:['Порог',-80,-30,1,'дБ'],
+ m_ss:['Сила',0,200,5,'%'], m_low:['Срезать ниже',0,300,10,'Гц'], m_high:['Срезать выше (8100 = не срезать)',2000,8100,100,'Гц'], m_ssfloor:['Не глубже чем',-40,0,1,'дБ'], m_gdep:['Насколько глушить',-60,0,1,'дБ'],
+ p_eq_low:['Низы (250 Гц)',-12,12,1,'дБ'], p_eq_mid:['Середина (1 кГц) — разборчивость',-12,12,1,'дБ'], p_eq_high:['Верхи (4 кГц)',-12,12,1,'дБ'], p_high:['Срезать выше (8100 = не срезать)',2000,8100,100,'Гц'], p_ssfloor:['Не глубже чем',-40,0,1,'дБ'], p_gdep:['Насколько глушить',-60,0,1,'дБ'], p_bal:['Баланс: − левее, + правее',-100,100,5,'%'], sim_noise:['Шум линии',-90,-30,1,'дБ'], m_gth:['Порог',-80,-20,1,'дБ'], m_comp:['Компрессор: выравнивает громкость',0,100,1,'%'], m_side:['⚡ Слышать себя в наушниках',0,100,1,'%'], meet_vol:['🔊 Громкость иврита в динамике',0,100,1,'%'], xl_vol:['🔈 Перевод — громкость голоса',-40,6,1,'дБ']};
+const NRM=['✗ Выкл','Простое','RNNoise','DeepFilterNet'];
+function numCtl(k,noLab){const [l,mn,mx,st,u]=NUM[k];
+ return `${noLab?'<div style="height:6px"></div>':`<div class="lab">${l}</div>`}<div class="num"><button class="btn sq" data-k="${k}" data-d="-1" aria-label="${l}: меньше">−</button>
+ <input type="range" aria-label="${l}" id="r_${k}" min="${mn}" max="${mx}" step="${st}" oninput="setv('${k}',+this.value)">
+ <button class="btn sq" data-k="${k}" data-d="1" aria-label="${l}: больше">+</button>
+ <input type="number" aria-label="${l}, число" id="n_${k}" min="${mn}" max="${mx}" step="${st}" onkeydown="if(event.key=='Enter')this.blur()" onchange="setv('${k}',clamp('${k}',+this.value))"><span class="unit">${u}</span></div>`}
+const tog=(k)=>`<button class="btn small" data-t="${k}" onclick="setv('${k}',S['${k}']?0:1)"></button>`;
+function one(k){return grp(NUM[k][0],'',numCtl(k,1))}
+function grp(title,right,body,id){return `<div class="grp"${id?` id="${id}"`:''}><div class="gh"><span class="gt">${title}</span>${right||''}</div>${body||''}</div>`}
+function side(p){const m=p=='m_';return [
+  ...(m?[one('m_vol'),one('m_pre')]:[one('p_gain')]),
+  grp('🔇 Без звука',tog(p+'mute'),''),
+  ...(m?[]:[grp('🔁 Убрать моё эхо',tog('p_aec'),`<div class="hint">убирает твой голос, который возвращается из провода телефона (WebRTC, как в Google Meet). Собеседника не трогает. +10 мс задержки</div>`)]),
+  grp('🧠 Шумодав WebRTC',tog(p+'wns'),`<div class="hint">как в Google Meet: убирает ровный шум и шипение. +10 мс</div>`),
+  grp('📶 Автогромкость WebRTC',tog(p+'wagc'),`<div class="hint">сам выравнивает громкость: тихое громче, громкое тише</div>`),
+  grp('〽 Срез низкого гула WebRTC',tog(p+'whp'),`<div class="hint">убирает гул и бубнение ниже ~80 Гц</div>`),
+  ...(m?[]:[grp('Защита от перегруза (ограничитель)',tog('p_lim'),''),one('p_bal')]),
+  ...(m?[one('m_side')]:[])].join('')}
+$('colP').insertAdjacentHTML('beforeend',side('p_'));$('colM').insertAdjacentHTML('beforeend',side('m_'));
+
+document.querySelectorAll('[data-dev]').forEach(e=>e.onchange=()=>setv(e.id,e.value));
+fetch('/state?dev=1').then(r=>r.json()).then(s=>{document.querySelectorAll('[data-dev]').forEach(e=>{e.innerHTML=s.devices[e.dataset.dev].map(n=>`<option>${n.replace(/</g,'&lt;')}</option>`).join('');e.value=s[e.id]})});
+$('bs').innerHTML=[64,128,256,512,1024,2048].map(v=>`<button class="btn small" data-bs="${v}" onclick="setv('bs',${v})"></button>`).join('');
+const RW={p:'🎧 Собеседник',m:'🎤 Я',both:'🎧+🎤 Оба (моно)'};let REC_WHAT=localStorage.getItem('recWhat')||'both';
+$('recWhat').innerHTML=Object.entries(RW).map(([w,t])=>`<button class="btn small" data-rw="${w}" onclick="REC_WHAT='${w}';localStorage.setItem('recWhat','${w}');paint()">${t}</button>`).join('');
+function clamp(k,v){const [,mn,mx,st]=NUM[k];v=Math.min(mx,Math.max(mn,isNaN(v)?mn:v));return +(Math.round(v/st)*st).toFixed(2)}
+function bump(k,d){setv(k,clamp(k,(+S[k]||0)+d*NUM[k][3]))}
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('button[data-k]');if(!b)return;e.preventDefault();
+ const k=b.dataset.k,d=+b.dataset.d;bump(k,d);let t=setTimeout(function rep(){bump(k,d);t=setTimeout(rep,80)},450);
+ const stop=()=>{clearTimeout(t);removeEventListener('pointerup',stop);removeEventListener('pointercancel',stop)};addEventListener('pointerup',stop);addEventListener('pointercancel',stop)});
+const pend={};let tmr=null;
+function setv(k,v){S[k]=v;pend[k]=v;paint();if(!tmr)tmr=setTimeout(()=>{tmr=null;const q=Object.entries(pend).map(([a,b])=>a+'='+encodeURIComponent(b)).join('&');for(const a in pend)delete pend[a];fetch('/set?'+q).then(r=>r.json()).then(show)},60)}
+function mark(b,on,txt){b.classList.toggle('on',on);b.textContent=(on?'✓ ':'')+txt}
+function paint(){
+ for(const k in NUM){const r=$('r_'+k),n=$('n_'+k);if(!r)continue;if(document.activeElement!==r)r.value=S[k];if(document.activeElement!==n)n.value=S[k]}
+ document.querySelectorAll('[data-t]').forEach(b=>{const on=!!S[b.dataset.t];b.classList.toggle('on',on);b.textContent=(on?'✓ ВКЛ':'✗ ВЫКЛ')});
+ document.querySelectorAll('[data-nr]').forEach(b=>mark(b,S[b.dataset.nr]==b.dataset.v,NRM[b.dataset.v].replace(/^✗ /,S[b.dataset.nr]==b.dataset.v?'':'✗ ')));
+ document.querySelectorAll('[data-show]').forEach(e=>{const [k,v]=e.dataset.show.split('=');e.style.display=S[k]==v?'':'none'});
+ document.querySelectorAll('[data-bs]').forEach(b=>mark(b,S.bs==b.dataset.bs,b.dataset.bs+' ('+(b.dataset.bs/48).toFixed(1).replace('.',',')+' мс)'+(b.dataset.bs<=256?' · рекомендуется':' · ⚠ сейчас даёт искажения')));
+ document.querySelectorAll('[data-mode]').forEach(b=>mark(b,S.mode==b.dataset.mode,b.dataset.mode=='1'?'🎙 Встреча':'📞 Звонок'));
+ if($('meetBox'))$('meetBox').style.display=S.mode==1?'':'none';
+ document.querySelectorAll('[data-g]').forEach(b=>mark(b,S[b.dataset.g]==b.dataset.v,b.dataset.v=='1'?'👩 женщина':'👨 мужчина'));
+ document.querySelectorAll('[data-rw]').forEach(b=>mark(b,REC_WHAT==b.dataset.rw,RW[b.dataset.rw]));
+
+}
+function fmtT(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}
+function lvl(id,v){$('l_'+id).textContent=v<=-119?'тишина':v.toFixed(0)+' дБ'+(v>-1?' ⚠':'');$('b_'+id).style.width=Math.max(0,(v+60)/60*100)+'%'}
+function xlShow(s){const x=s.xl;if(!x)return;
+ $('xlStat').innerHTML=!x.on?'✗ выключен':x.err&&!x.ok?`<span class="tag warn">⚠ ${esc(x.err)}</span>`:!x.ok?'⏳ загружаю модели…':
+  `✓ работает · перевод на ${x.dev=='mps'?'видеокарте':'процессоре'} · нагрузка ${x.usage.cpu}% · память ${x.usage.rss_mb} МБ`+
+  (x.blue_on?` · голос на иврите: ${x.blue_ok?'✓ готов':'⏳ загружаю'} (${x.voice=='noa'?'👩 noa':x.voice=='david'?'👨 голос: david (клон не загружен)':'👨 голос: твой клон'}, нагрузка ${x.usage.blue_cpu}%)`:'')+(x.rec?` · ⏺ запись: ${esc(x.rec)}`:'')+(x.err&&x.ok?` · <span class="tag warn">⚠ ${esc(x.err)}</span>`:'');
+ if(s.meet)$('meetStat').innerHTML=s.mode!=1?'':s.meet.err?`<span class="tag warn">⚠ ${esc(s.meet.err)}</span>`:s.meet.on?`✓ микрофон комнаты: ${s.meet.ri<=-119?'тишина':s.meet.ri.toFixed(0)+' дБ'}`:'✗ не открыт';
+ $('xlBWarn').innerHTML=s.mode==1&&s.xl_b_on?'<span class="tag">🔊 Твой иврит идёт в динамик, телефон не трогается</span>':s.xl_b_on?'<span class="tag warn">🔇 Твой голос собеседнику не идёт — только перевод на иврите</span>':'<span class="hint">✗ выключено: собеседник слышит твой голос как обычно</span>';
+ const L=$('xlLines'),have=+(L.dataset.last||0);let add='';
+ for(const l of x.lines){if(l.n<=have)continue;const t=new Date(l.t_text*1000).toTimeString().slice(0,8);
+  const me=l.who=='me',he=me?l.dst:l.src,ru=me?l.src:l.dst;
+  add+=`<div class="grp" data-n="${l.n}"><span class="hint"><b>${me?'🎤 Я':'🎧 Собеседник'}</b> · ${t} · текст через ${l.lat_text} мс · перевод через ${l.lat_tr} мс <span class="lt"></span></span>`+
+   (me?`<div style="font-size:20px">🇷🇺 ${esc(ru)}</div><div dir="rtl" style="font-size:20px;font-weight:700">${esc(he)}</div><div class="hint bk" data-back></div>`
+      :`<div dir="rtl" style="font-size:20px">${esc(he)}</div><div style="font-size:20px;font-weight:700">🇷🇺 ${esc(ru)}</div>`)+`</div>`;L.dataset.last=l.n}
+ if(add){const end=L.scrollTop+L.clientHeight>=L.scrollHeight-30;L.insertAdjacentHTML('beforeend',add);if(end)L.scrollTop=L.scrollHeight}
+ for(const l of x.lines){const g=L.querySelector(`[data-n="${l.n}"]`);if(!g)continue;
+  const e=g.querySelector('.lt');if(l.lat_tts!=null&&e&&!e.textContent)e.textContent='· голос через '+l.lat_tts+' мс';
+  const b=g.querySelector('[data-back]');if(b){b.style.display=s.xl_back?'':'none';if(l.back&&!b.textContent)b.textContent='↩ обратно: '+l.back}}
+ $('xlPart').textContent=x.partial?'… '+x.partial:''}
+function esc(t){return String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])}
+function show(s){S=s;paint();xlShow(s);
+ if(false)$('aecInfo').textContent='твой голос, который телефон возвращает через '+(s.aec.delay/1000).toFixed(2).replace('.',',')+' с'+(s.p_aec?' · сейчас убрано '+s.aec.supp+'% звука':'');
+ document.querySelectorAll('[data-dev]').forEach(e=>{if(document.activeElement!==e&&e.options.length)e.value=s[e.id]});
+ const r=s.rec;$('recBtn').textContent=r.on?'⏹ Стоп':'⏺ Запись';$('recBtn').classList.toggle('warn',r.on);$('recTime').textContent=r.on?'идёт '+fmtT(r.secs):'';
+ if($('simBox')){$('simBox').style.display=s.sim_on?'flex':'none';
+ const m=s.sim,sf=$('simFile'),o=m.files.join('|');if(sf.dataset.o!==o){sf.innerHTML=m.files.map(f=>`<option>${f.replace(/</g,'&lt;')}</option>`).join('');sf.dataset.o=o}
+ if(document.activeElement!==sf)sf.value=s.sim_file;$('simPlay').textContent=m.playing?'⏸ Пауза':'▶ Играть';
+ const sp=$('simPos');sp.max=m.dur||1;if(document.activeElement!==sp)sp.value=m.pos;$('simTime').textContent=m.dur?fmtT(m.pos)+' / '+fmtT(m.dur):'— / —';}
+ for(const k of(($('prof_p'))?['p','m']:[])){const c=s.clean[k];const t=$('prof_'+k);t.textContent=c.capturing?'⏺ записываю — помолчи':c.prof?'✓ шум записан '+c.prof:'✗ шум не записан';t.className='tag'+(c.capturing?' warn':'');
+  $('gate_'+k).textContent=s[k+'_gon']?(c.gate_open?'🔊 сейчас открыт':'🔇 сейчас закрыт'):''}
+ if(!$('resetBox').dataset.ask)$('resetBox').innerHTML=`<button class="btn warn" onclick="askReset()">↺ Сбросить всё</button>`+(s.has_backup?` <button class="btn" onclick="act('/undo')">↶ Вернуть как было</button>`:'');
+ for(const k of['pi','po','mi','mo'])lvl(k,s.lv[k]);
+ const d=s.dfn;
+ $('status').innerHTML=(s.error?`<span class="tag warn">⚠ ${s.error}</span><br>`:'')+(s.running?'✓ звук идёт':'<span class="tag warn">✗ звук остановлен</span>')+
+  `<br>Задержка: собеседник → уши ${s.lat[0]} мс, я → телефон ${s.lat[1]} мс`+
+  (s.glitch?`<br>Сбои вживую (собеседник → уши): опоздания ${s.glitch.late}, пропуски звука ${s.glitch.out_under}, медленная обработка ${s.glitch.slow} · обработка блока ${s.glitch.cb_avg} мс, худшая ${s.glitch.max_cb} мс`:'')+
+  `<br>Обрывы: собеседник ${s.rings.phone.under}, я ${s.rings.mic.under} · Перегруз: ${s.clip_pct>0?'⚠ '+s.clip_pct+'%':'✓ нет'}`+
+  `<br>RNNoise: ${s.rn_ok?'нагрузка '+s.rn_cpu+'%':'не загружен'} · DeepFilterNet: ${d.p.on||d.m.on?'✓ работает, нагрузка '+(d.p.cpu+d.m.cpu)+'%':'✗ выкл'}`;
+}
+function recToggle(){fetch('/rec?cmd='+(S.rec.on?'stop':'start')+'&what='+REC_WHAT).then(r=>r.json()).then(show)}
+function act(u){fetch(u).then(r=>r.json()).then(show)}
+function askReset(){const b=$('resetBox');b.dataset.ask=1;b.innerHTML=`<span class="tag warn">Точно сбросить?</span> <button class="btn" onclick="act('/reset');doneReset()">✓ Да</button> <button class="btn" onclick="doneReset()">✗ Нет</button>`}
+function doneReset(){delete $('resetBox').dataset.ask;show(S)}
+function savePreset(){if(!confirm('Сохранить текущие настройки как «⭐ Мой пресет»? Прежний пресет останется копией.'))return;fetch('/savepreset').then(r=>r.json()).then(s=>{show(s);const d=new Date();document.getElementById('presetMsg').textContent='✓ сохранено '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')})}
+function loadPreset(){fetch('/preset').then(r=>r.json()).then(show)}
+document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>setv(b.dataset.g,+b.dataset.v));
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setv('mode',+b.dataset.mode));$('meetVol').innerHTML=one('meet_vol');
+$('xlTog').innerHTML=tog('xl_on');$('xlTogB').innerHTML=tog('xl_b_on');$('xlTogBack').innerHTML=tog('xl_back');$('xlVol').innerHTML=one('xl_vol');
+fetch('/state').then(r=>r.json()).then(show);
+setInterval(()=>fetch('/state').then(r=>r.json()).then(show),400);
+</script></body></html>

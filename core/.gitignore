@@ -1,0 +1,16 @@
+# never in the public repository: models, voices (my clone), recordings and anything with other people's speech
+models
+voices
+presets
+recordings/
+rec-*/
+*.wav
+*.npy
+*.log
+*.out
+tts-tmp/
+venv
+settings*.json
+allow.txt
+libbiquad.dylib
+__pycache__/
