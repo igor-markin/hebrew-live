@@ -174,9 +174,11 @@ class Phrases:
         # a menu's «אנא הקישו שמונה» is Hebrew, whatever Whisper hears in it (17.12 17:27: «Analk is us money»)
         if append_live.PRESS_HE.search(he) and re.search(r"\d|כוכבית|סולמית", tt.hebrew(he)) and f.lexicon.hebrew(he) >= foreign.MENU_HEBREW:
             return ru, []
-        # every word a Hebrew word: the phrase is Hebrew, whatever Whisper hears in it (17.12 18:32: «רגע,» went out as
-        # «Я становлюсь с тобой», «I got you»)
-        if f.lexicon.hebrew(he) >= foreign.ALL_HEBREW: return ru, []
+        # mostly Hebrew words, or a single word: the phrase is Hebrew, whatever Whisper hears in it. Every call recorded so
+        # far (17.12): the real other-language phrases scored 0.5 or less with 3+ words («English Press 4», the Russian
+        # menu); the false ones 0.6 or more, or one word («רגע,» → «I got you», «ניב יצחקי, בבקשה» → «Nibitzaki me la
+        # casa», «ניר?» → «What about near?»)
+        if f.lexicon.hebrew(he) >= foreign.MENU_HEBREW or len(he.split()) < 2: return ru, []
         a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3); b = c.last_end() + .3
         audio = self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
         if len(audio) < RATE // 2: return ru, []
