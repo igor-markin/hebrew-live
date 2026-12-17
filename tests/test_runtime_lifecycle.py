@@ -56,6 +56,12 @@ class Browser:
         session.close();self.prepared=True
 
 
+class PassiveBrowser(Browser):
+    """A browser that never asks to cancel, so the session ends only on its own."""
+    def read(self):
+        self.actions+=1;return []
+
+
 class QuitBeforeStartBrowser(Browser):
     def read(self):
         self.actions+=1
@@ -210,7 +216,9 @@ class RuntimeLifecycleTests(unittest.TestCase):
             session.note_unprocessed(1,None,None,'low_storage','unknown')
             unused[-2].put(LowStorageError('fake full volume'));control.stop.set();raw.put(None)
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);session=Session(root/'logs','he-en',{},save_audio=False);browser=Browser()
+            # The low-space failure itself must end the session: a user cancel racing the
+            # recording thread could finish the run before the failure is reported.
+            root=Path(tmp);session=Session(root/'logs','he-en',{},save_audio=False);browser=PassiveBrowser()
             with patch('hebrew_live.cli.validate_custom_models',custom_models), \
                  patch('hebrew_live.remote_engine.RemoteEngine',side_effect=process_engine), \
                  patch('hebrew_live.cli.VAD',VAD),patch('hebrew_live.runtime.transfer',failed_transfer), \

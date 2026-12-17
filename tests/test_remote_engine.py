@@ -66,8 +66,12 @@ class SlowEndlessStreamingEngine(FakeNativeEngine):
 
 class BlockedTranslationEngine(FakeNativeEngine):
     """One token, then a native call that never returns to the token loop."""
+    def __init__(self,folder,*args,**kwargs):
+        super().__init__(folder,*args,**kwargs);self.blocked_marker=Path(folder)/'translation-blocked'
     def translate(self,text):
         yield 'first',None
+        # The worker has passed its post-token cancel poll; mark that we are now blocked.
+        self.blocked_marker.touch()
         time.sleep(30)
 
 class PrivacyEngine(FakeNativeEngine):
@@ -195,6 +199,11 @@ class RemoteEngineTests(unittest.TestCase):
             engine=RemoteEngine(Path(folder),log,engine_factory=BlockedTranslationEngine,
                                 startup_timeout=5,cancel_grace=.3)
             generated=engine.translate('שלום');self.assertEqual(next(generated),('first',None))
+            # Cancel only once the child is inside the blocking call; otherwise a slow
+            # child can still see the cancel at its post-token poll and acknowledge it.
+            marker=Path(folder)/'translation-blocked';waited=time.monotonic()+10
+            while not marker.exists() and time.monotonic()<waited:time.sleep(.01)
+            self.assertTrue(marker.exists())
             started=time.monotonic();generated.close();self.assertLess(time.monotonic()-started,3)
             self.assertFalse(engine.alive)
             self.assertEqual([data['outcome'] for name,data in log.events if name=='mt_cancel'],['aborted'])
