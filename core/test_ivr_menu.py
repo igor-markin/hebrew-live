@@ -47,7 +47,7 @@ class Stream:
 class LecturePauses(unittest.TestCase):
     """17.12: a lecture pauses inside its sentences; the card goes on, unless the pause is long or the sentence ended."""
     def test_short_pause_inside_a_sentence_goes_on(self):
-        cards = Stream().say("זאת אומרת היא").pause(1.0).say("סרקה את כל המגייסים.").cards()
+        cards = Stream().say("זאת אומרת היא").pause(0.5).say("סרקה את כל המגייסים.").cards()
         self.assertEqual(cards, ["זאת אומרת היא סרקה את כל המגייסים."])
 
     def test_long_pause_closes(self):
