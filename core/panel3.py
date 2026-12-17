@@ -15,7 +15,6 @@ import numpy as np
 import sounddevice as sd
 from webaec import WebAEC, WebAPM
 from resamp import Up, Down
-import intro
 try:
     import warnings; warnings.filterwarnings("ignore")
     from pyrnnoise import rnnoise as _rn
@@ -34,7 +33,7 @@ NEUTRAL = {
     "m_vol": 15, "m_pre": 1.0, "m_low": 0, "m_high": 8100, "m_hum": 0, "m_ss_on": 0, "m_ss": 100, "m_ssfloor": -20, "m_gon": 0, "m_gth": -50, "m_gdep": -40, "m_nrmode": 0, "m_rnmix": 100, "m_dfn": 100, "m_nr": 0, "m_gate": -60,
     "m_comp": 0, "m_mute": 0, "m_side": 0, "m_wns": 0, "m_wagc": 0, "m_whp": 0,
     "bs": 64, "sim_on": 0, "sim_file": "call4.wav", "sim_line": 0, "sim_noise": -60,
-    "xl_on": 0, "xl_vol": -6, "me_fem": 0, "peer_fem": 0, "xl_b_on": 0, "xl_back": 1, "xl_intro": 1, "mode": 0, "dev_meet_in": "MacBook Air Microphone", "dev_meet_out": "MacBook Air Speakers", "meet_vol": 80,
+    "xl_on": 0, "xl_vol": -6, "me_fem": 0, "peer_fem": 0, "xl_b_on": 0, "xl_back": 1, "mode": 0, "dev_meet_in": "MacBook Air Microphone", "dev_meet_out": "MacBook Air Speakers", "meet_vol": 80,
     "dev_phone_in": "USB PnP Sound Device", "dev_phone_out": "HyperX Cloud III S Wireless",
     "dev_mic_in": "HyperX Cloud III S Wireless", "dev_mic_out": "USB PnP Sound Device",
 }
@@ -45,7 +44,7 @@ LIMITS = {
     "m_vol": (0, 50), "m_pre": (1, 10), "m_low": (0, 300), "m_high": (2000, 8100), "m_hum": (0, 1), "m_ss_on": (0, 1), "m_ss": (0, 200), "m_ssfloor": (-40, 0), "m_gon": (0, 1), "m_gth": (-80, -20), "m_gdep": (-60, 0), "m_nrmode": (0, 3), "m_rnmix": (0, 100), "m_dfn": (6, 100), "m_nr": (0, 100),
     "m_gate": (-80, -30), "m_comp": (0, 100), "m_mute": (0, 1), "m_side": (0, 100),
     "bs": (64, 2048), "sim_on": (0, 1), "sim_line": (0, 1), "sim_noise": (-90, -30),
-    "xl_on": (0, 1), "xl_vol": (-30, 6), "me_fem": (0, 1), "peer_fem": (0, 1), "xl_b_on": (0, 1), "xl_back": (0, 1), "xl_intro": (0, 1), "mode": (0, 1), "meet_vol": (0, 100),
+    "xl_on": (0, 1), "xl_vol": (-30, 6), "me_fem": (0, 1), "peer_fem": (0, 1), "xl_b_on": (0, 1), "xl_back": (0, 1), "mode": (0, 1), "meet_vol": (0, 100),
 }
 RESTART_KEYS = {"bs", "dev_phone_in", "dev_phone_out", "dev_mic_in", "dev_mic_out"}
 
@@ -670,7 +669,6 @@ class Xlate:
         self.b_last = 0.0                               # when my Hebrew voice last played into the phone
         self.mon_on = True; self.me_last = 0.0
         self.blue_info = {}; self.tmp = os.path.join(HERE, "tts-tmp"); os.makedirs(self.tmp, exist_ok=True)
-        self.intro = intro.Once(); self.intro_n = 0; self.intro_lock = threading.Lock()   # notice at the call start
 
     # --- control -------------------------------------------------------------
     def sync(self):
@@ -682,7 +680,6 @@ class Xlate:
         if state.get("xl_b_on") and self.blue is None: self.start_blue()
         if not state.get("xl_b_on"): self.b.clear()
         if not state.get("xl_on"): self.a.clear(); self.partial = ""
-        self.intro.arm(state.get("xl_b_on")); self.say_intro()
         if state.get("mode") == 1 and not sess.on: sess.start()      # meeting: recording always on
         elif state.get("mode") != 1 and self.proc is None and sess.on: sess.stop()
 
@@ -791,35 +788,21 @@ class Xlate:
                 d.update(who="me", src=d["ru"], dst=d["he"], lat_text=round((d["t_text"] - d["t_voice_end"]) * 1000),
                          lat_tr=round((d["t_he"] - d["t_voice_end"]) * 1000))
                 self.add_line(d); sess.line(d["t_he"], "Я", d["ru"], d["he"])
-                self.tts_b(d)
+                if self.blue is not None:
+                    try:
+                        self.blue.stdin.write(json.dumps({"id": d["id"], "text": d["he"], "voice": self.my_voice(),
+                                                          "speaker": 2 if state["me_fem"] else 1, "target": 2 if state["peer_fem"] else 1,
+                                                          "out": os.path.join(self.tmp, f"b{d['id']}.wav")}, ensure_ascii=False) + "\n")
+                        self.blue.stdin.flush(); d["t_sent_tts"] = time.time()
+                    except Exception as e: self.err = f"BlueTTS: {e}"
+                else:
+                    self.err = "BlueTTS не запущен"
             elif t == "back_b":
                 L = self.find("me", d["id"])
                 if L: L["back"] = d["back"]
             elif t == "usage": self.usage["cpu"] = d["cpu"]; self.usage["rss_mb"] = d["rss_mb"]
             elif t == "err": self.err = d.get("msg", "")
         if p is self.proc: self.err = self.err or "worker stopped"; self.ok = False
-
-    def tts_b(self, d):                             # my Hebrew line -> BlueTTS -> the phone
-        if self.blue is None: self.err = "BlueTTS не запущен"; return
-        try:
-            self.blue.stdin.write(json.dumps({"id": d["id"], "text": d["he"], "voice": self.my_voice(),
-                                              "speaker": 2 if state["me_fem"] else 1, "target": 2 if state["peer_fem"] else 1,
-                                              "out": os.path.join(self.tmp, f"b{d['id']}.wav")}, ensure_ascii=False) + "\n")
-            self.blue.stdin.flush(); d["t_sent_tts"] = time.time()
-        except Exception as e: self.err = f"BlueTTS: {e}"
-
-    def say_intro(self, now_button=False):
-        """Says «I am speaking through a translator» once in my voice when Direction B goes on (or now, by the button)."""
-        with self.intro_lock:
-            if self.blue is None or not state.get("xl_b_on"): return
-            if now_button:
-                if not self.blue_ok: return
-            elif not self.intro.take(self.blue_ok, state.get("xl_intro")): return
-            self.intro_n += 1; now = time.time(); he = intro.text_he(state["me_fem"])
-            d = {"t": "final_b", "id": f"intro{self.intro_n}", "who": "me", "ru": intro.RU, "he": he, "src": intro.RU,
-                 "dst": he, "t_text": now, "t_he": now, "t_voice_end": now, "lat_text": 0, "lat_tr": 0}
-            self.add_line(d); sess.line(now, "Я", intro.RU, he)
-            self.tts_b(d)
 
     @staticmethod
     def my_voice():                                 # voices/igor-local.json (unverified source) is never used toward people
@@ -830,7 +813,7 @@ class Xlate:
         for raw in p.stdout:
             try: d = json.loads(raw)
             except Exception: continue
-            if d.get("t") == "ready": self.blue_ok = True; self.say_intro(); continue
+            if d.get("t") == "ready": self.blue_ok = True; continue
             if d.get("t") == "usage": self.usage["blue_cpu"] = d["cpu"]; self.usage["blue_rss_mb"] = d["rss_mb"]; continue
             L = self.find("me", d.get("id"))
             if d.get("err"): self.err = f"BlueTTS: {d['err']}"; continue
@@ -1458,8 +1441,6 @@ class H(BaseHTTPRequestHandler):
             if "swi" in q: sys.setswitchinterval(float(q["swi"]))
             if "mon" in q: xl.mon_on = q["mon"] == "1"
             self.j({"swi": sys.getswitchinterval(), "mon": xl.mon_on})
-        elif u.path == "/xlintro":                    # «🔊 Сказать сейчас»
-            xl.say_intro(now_button=True); self.j()
         elif u.path == "/xltest":
             try: xl.inject(q.get("file", "test-t734-he.wav"), float(q.get("peak", -30)), q.get("to", "A")); err = ""
             except Exception as e: err = str(e)

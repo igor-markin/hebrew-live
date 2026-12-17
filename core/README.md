@@ -17,7 +17,6 @@ Hebrew → Russian on my own devices: phone and Mac, no cloud. Everything is com
 | `test_client.py` | Sends a WAV to the server as a phone would |
 | `admin.py`, `admin.html` | The admin page (`/admin`): status, pause/restart/stop, settings, recorded calls |
 | `blue_tts.py` | Hebrew TTS in my voice (runs in a separate Python, `$BLUE_PY`) |
-| `intro.py` | One short notice to the other side when Direction B goes on: "I am speaking through a translator" in Hebrew, in my gender and voice |
 | `webaec.py`, `resamp.py`, `dfn_worker.py`, `biquad.c` | AEC/APM, resampling, DeepFilterNet worker, hum notch |
 
 Not in the repository (see `.gitignore`): `models/`, `voices/` (my voice clone), `presets/`, recordings and every WAV
