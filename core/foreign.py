@@ -39,6 +39,7 @@ RATE = 16000
 PAUSE_S = 0.2        # stretches for heard_between_pauses
 QUIET_DB = 30
 MIN_STRETCH_S = 1.0
+ALL_HEBREW = 0.99   # a phrase this Hebrew is never taken for another language (phrases._languages)
 MENU_HEBREW = 0.6    # below this a phrase is not taken for a Hebrew menu item waiting for its button (append_live)
 OTHER = "[другой язык]"
 PREFIXES = "ובלמהשכ"

@@ -115,6 +115,9 @@ class MenuPress(unittest.TestCase):
     def test_press_stays_hebrew(self):
         self.assertEqual(self.languages("אנא הקישו שמונה.", .67), (("Нажмите 8.", []), []))
 
+    def test_all_hebrew_stays(self):      # «רגע,»: every word Hebrew
+        self.assertEqual(self.languages("רגע,", 1.0), (("Нажмите 8.", []), []))
+
     def test_other_still_checked(self):   # no press, or hardly Hebrew: the language check runs as before
         self.assertEqual(self.languages("לילכדמה בלורת אל-ערביה", .67)[0], ("Нажмите 8.", []))
         self.assertEqual(self.languages("אנא הקישו שמונה.", .3)[0], ("Нажмите 8.", []))
