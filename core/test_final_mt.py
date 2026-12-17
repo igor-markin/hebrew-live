@@ -62,6 +62,19 @@ class Submit(unittest.TestCase):
         r = self.names("Я из Макби.", "Я родился в 9301 году.").final_submit("נולדתי במכבי.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "names"))
 
+    def test_name_in_shared_place(self):  # the server's dictionary: «Маккаби» inside a place of the shared index (call 17.12 17:08)
+        import terms
+        row = "מוקד מכבי ללא הפסקה\tкруглосуточная горячая линия Маккаби\t\tinline-forced\tspeech\tcalls\ttest\tyes\t" + "|".join(
+            ["круглосуточной горячей линии Маккаби", "круглосуточной горячей линии Маккаби", "круглосуточную горячую линию Маккаби",
+             "круглосуточной горячей линией Маккаби", "круглосуточной горячей линии Маккаби"])
+        index = terms.Index("he\tru\ten\tscope\tregister\ttopic\tsource\tprefix\tforms\n" + row + "\n")
+        f = Fake(None); outs = iter(["Добро пожаловать в центр «Макби».", "Добро пожаловать в 9301."])
+        f.translate = lambda he: {"ru": next(outs), "wall_ms": 1.0, "wait_ms": 0.0}
+        tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(index=index), "fake", final=f)
+        r = tr.final_submit("ברוכים הבאים למוקד מכבי ללא הפסקה.").result(5)
+        self.assertEqual((r["why"], r["names_lost"]), (None, ["Маккаби"]))
+        self.assertIn("Маккаби", r["ru"])
+
     def test_has_name(self):
         self.assertTrue(clause_mt._has_name("Я родилась в Хайфе", "Хайфа"))
         self.assertTrue(clause_mt._has_name("из «Маккаби Фарм»", "Маккаби Фарм"))
