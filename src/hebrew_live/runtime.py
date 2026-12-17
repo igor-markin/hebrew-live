@@ -445,6 +445,12 @@ def run_session(args, session, browser_ui=None):
                     time.sleep(.03)
                 except KeyboardInterrupt:
                     request_stop()
+            # The final iteration may process 'done' after a failure marked the session
+            # partial but after this iteration's partial check; publish it before finalizing.
+            if browser_ui and session.is_partial() and not partial_published:
+                browser_ui.details(phase='stopping',stopping=True,status=stopping or 'Finishing accepted audio…',
+                                   status_code='partial_processing',**session.integrity_view())
+                partial_published=True
     finally:
         stop.set()
         deadline=time.monotonic()+WORKER_JOIN_GRACE
