@@ -29,8 +29,9 @@ PAUSE_JOIN = .5      # a word within this many seconds of the card's last word g
 HOLD_LAG = 2.5       # how long after that a held card waits for such a word
 # The server (phrases.py, 17.12): a lecture pauses 0.8-2 s inside its sentences (the event of 18:32: 157 cards cut by a
 # pause mid-sentence, the pause's median 1.5 s). A card without its full stop goes on with a word ending within
-# SERVER_JOIN of its last word, and waits SERVER_JOIN + SERVER_HOLD for it at most.
-SERVER_JOIN = 2.0
+# SERVER_JOIN of its last word, and waits SERVER_JOIN + SERVER_HOLD for it at most. 17.12 19:55: 2 s made the voice
+# lag too much at the event (final 2.1-4.2 s after the speech); Igor asked to try 1 s.
+SERVER_JOIN = 1.0
 SERVER_HOLD = 0.5
 CONTEXT = 2
 SAFETY = .3          # seconds kept in reserve before the deadline
