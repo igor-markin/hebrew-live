@@ -71,9 +71,6 @@ a{color:var(--pri)}
   <span class="hint" id="xlStat"></span></div>
  <div class="grp"><div class="gh"><span class="gt">🎤 Я → собеседнику: русский → иврит</span><span id="xlTogB"></span></div>
   <div id="xlBWarn" style="margin-top:6px"></div></div>
- <div class="grp"><div class="gh"><span class="gt">📢 Предупреждение в начале</span><span id="xlTogIntro"></span></div>
-  <span class="hint">когда включаешь «Я → собеседнику», твой голос один раз скажет: <span dir="rtl">«אני מדבר דרך מתרגם.»</span> (👩: <span dir="rtl">«אני מדברת דרך מתרגם.»</span>) — «Я говорю через переводчика.»</span>
-  <div style="margin-top:6px"><button class="btn" onclick="act('/xlintro')">🔊 Сказать сейчас</button></div></div>
  <div id="xlVol"></div>
  <div class="grp"><div class="gt">Я</div><div class="seg" style="margin-top:6px"><button class="btn" data-g="me_fem" data-v="0">👨 мужчина</button><button class="btn" data-g="me_fem" data-v="1">👩 женщина</button></div></div>
  <div class="grp"><div class="gt">Собеседник</div><div class="seg" style="margin-top:6px"><button class="btn" data-g="peer_fem" data-v="0">👨 мужчина</button><button class="btn" data-g="peer_fem" data-v="1">👩 женщина</button></div>
@@ -205,7 +202,7 @@ function savePreset(){if(!confirm('Сохранить текущие настр�
 function loadPreset(){fetch('/preset').then(r=>r.json()).then(show)}
 document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>setv(b.dataset.g,+b.dataset.v));
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setv('mode',+b.dataset.mode));$('meetVol').innerHTML=one('meet_vol');
-$('xlTog').innerHTML=tog('xl_on');$('xlTogB').innerHTML=tog('xl_b_on');$('xlTogBack').innerHTML=tog('xl_back');$('xlTogIntro').innerHTML=tog('xl_intro');$('xlVol').innerHTML=one('xl_vol');
+$('xlTog').innerHTML=tog('xl_on');$('xlTogB').innerHTML=tog('xl_b_on');$('xlTogBack').innerHTML=tog('xl_back');$('xlVol').innerHTML=one('xl_vol');
 fetch('/state').then(r=>r.json()).then(show);
 setInterval(()=>fetch('/state').then(r=>r.json()).then(show),400);
 </script></body></html>
