@@ -63,6 +63,11 @@ class Translator:
         lost = [n for t in terms for n in _names(self.terms._resolve(t, "")) if not _has_name(raw, n) and _garbled(raw, n)]
         if lost:
             out["names_lost"] = lost
+            fixed = _respell(raw, lost)
+            if fixed is not None:            # only the misspelt word changes, the rest of MiLMMT's text stays (17.12 17:27:
+                out["respelt"] = True        # the second pass said «Приветствую тебя и приветствую на … Маккаби»)
+                ru = fixed; lost = []
+        if lost:
             try: r = self.final.translate(marked)
             except Exception as e: return dict(out, ru=None, why="error", err=str(e)[:200])
             out["raw_marked"] = r["ru"]
@@ -209,6 +214,40 @@ def _garbled(text, name):
     stem = name.lower()[:-1] if len(name) > 4 else name.lower()
     return any(difflib.SequenceMatcher(None, w[:len(stem) + 1], stem).ratio() >= .6
                for w in re.findall(r"[\p{L}-]+", (text or "").lower()) if w[:1] == stem[:1])
+
+
+def _respell(text, names):
+    """`text` with each misspelt name written as the dictionary's (««Макби»» → «Маккаби», «Асаты» → «Ассуты»), keeping
+    the word's case ending; None when a name has no such word: one written with a capital, inside the sentence or in
+    quotes (not «Мама, …» at its start), and the closest to the name."""
+    import difflib
+    out = text
+    for name in names:
+        stem = name.lower()[:-1] if len(name) > 4 else name.lower()
+        best = None
+        for m in re.finditer(r"[\p{L}-]+", out):
+            w = m.group()
+            if not w[:1].isupper() or w[:1].lower() != stem[:1] or w.lower().startswith(stem): continue   # already right
+            before = out[:m.start()].rstrip()
+            if not (before and (before[-1] in "«\"„“" or before[-1] not in ".!?:")): continue
+            r = difflib.SequenceMatcher(None, w.lower()[:len(stem) + 1], stem).ratio()
+            if r >= .6 and (best is None or r > best[0]): best = (r, m)
+        if best is None: return None
+        m = best[1]
+        out = out[:m.start()] + _with_ending(name, m.group()) + out[m.end():]
+    return out
+
+
+def _with_ending(name, heard):
+    """`name` in the case form `heard` has: Ассута + «Асаты» → Ассуты; Ришон-ле-Цион + «Рашон-ле-Ционе» → Ришон-ле-Ционе;
+    Маккаби does not change."""
+    if name[-1] in "иоуэюе": return name
+    for end in ("ой", "ей", "ом", "ем", "ы", "и", "е", "у", "ю", "а", "я"):
+        if heard.endswith(end) and len(heard) > len(end) + 1:
+            if name[-1] in "ая": return name[:-1] + end
+            if name[-1] == "ь": return name[:-1] + end
+            return name + end
+    return name
 
 
 def _as_year(text, n):

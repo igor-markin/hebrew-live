@@ -43,7 +43,15 @@ def usable(he, ru, issues):
     n_he, n_ru = len(he.split()), len(ru.split())
     if n_ru > 3 * n_he + 4 or n_ru * 3 < n_he: return "length"
     if issues: return "numbers"
+    # counted (17.12 17:27): «הקישו 8 חדש למוקד התפתחות הילד» came out «нажмите 8, для … развития ребёнка — 8»
+    said, told = _figures(he), _figures(ru)
+    if any(told.count(d) > said.count(d) for d in set(told)): return "numbers"
     return ""
+
+
+def _figures(text):
+    """The numbers written in digits, «23 000» and «23,000» as one."""
+    return re.findall(r"\d+", re.sub(r"(?<=\d)[\s\u00a0\u202f,.](?=\d{3}(?!\d))", "", text))
 
 
 # ------------------------------------------------------------------ the client (the server's Python)

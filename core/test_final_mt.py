@@ -51,15 +51,15 @@ class Submit(unittest.TestCase):
         self.assertEqual((r["ru"], r["why"], r.get("names_lost")), ("Мы в Маккаби.", None, None))
 
     def test_name_garbled(self):         # «Макби»: again with מכבי as a mark, the dictionary's «Маккаби»
-        r = self.names("Вы позвонили в Макби.", "Вы позвонили в 9301.").final_submit("הגעתם למכבי.").result(5)
+        r = self.names("Вы позвонили в макби.", "Вы позвонили в 9301.").final_submit("הגעתם למכבי.").result(5)
         self.assertEqual((r["ru"], r["why"], r["names_lost"]), ("Вы позвонили в Маккаби.", None, ["Маккаби"]))
 
     def test_name_mark_lost(self):       # the mark lost too: MiLMMT's not used, Bergamot's stays
-        r = self.names("Вы позвонили в Макби.", "Вы позвонили в Макби.").final_submit("הגעתם למכבי.").result(5)
+        r = self.names("Вы позвонили в макби.", "Вы позвонили в макби.").final_submit("הגעתם למכבי.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "names"))
 
     def test_name_as_year(self):         # «в 9301 году»: the mark read as a year
-        r = self.names("Я из Макби.", "Я родился в 9301 году.").final_submit("נולדתי במכבי.").result(5)
+        r = self.names("Я из макби.", "Я родился в 9301 году.").final_submit("נולדתי במכבי.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "names"))
 
     def test_name_in_shared_place(self):  # the server's dictionary: «Маккаби» inside a place of the shared index (call 17.12 17:08)
@@ -75,6 +75,21 @@ class Submit(unittest.TestCase):
         self.assertEqual((r["why"], r["names_lost"]), (None, ["Маккаби"]))
         self.assertIn("Маккаби", r["ru"])
 
+    def test_name_respelt(self):         # only the misspelt word changes, no second pass (17.12 17:27)
+        r = self.names("Добро пожаловать в центр «Макби».").final_submit("ברוכים הבאים למכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"], r.get("respelt")), ("Добро пожаловать в центр «Маккаби».", None, True))
+
+    def test_respell(self):
+        self.assertEqual(clause_mt._respell("Вы позвонили в Асату.", ["Ассута"]), "Вы позвонили в Ассуту.")
+        self.assertEqual(clause_mt._respell("Группа Асата, Макби Дент, Макби Тавеи.", ["Ассута", "Маккаби", "Маккаби"]),
+                         "Группа Ассута, Маккаби Дент, Маккаби Тавеи.")
+        self.assertIsNone(clause_mt._respell("Мама сказала.", ["Маккаби"]))     # a sentence's first word is no name
+
+    def test_digit_said_twice(self):      # «8 חדש» came out «8, … — 8»
+        self.assertEqual(final_mt.usable("לחצו 8 חדש", "Нажмите 8, для центра — 8.", []), "numbers")
+        self.assertEqual(final_mt.usable("לחצו 8", "Нажмите 8.", []), "")
+        self.assertEqual(final_mt.usable("כפל אגרה 23000 שקל", "Удвоение сбора — 23 000 шекелей", []), "")
+
     def test_has_name(self):
         self.assertTrue(clause_mt._has_name("Я родилась в Хайфе", "Хайфа"))
         self.assertTrue(clause_mt._has_name("из «Маккаби Фарм»", "Маккаби Фарм"))
@@ -83,6 +98,26 @@ class Submit(unittest.TestCase):
 
     def test_off(self):
         self.assertIsNone(clause_mt.Translator(lambda t, s, d: list(t), None, "fake").final_submit("שלום"))
+
+
+class MenuPress(unittest.TestCase):
+    """17.12 17:27: «אנא הקישו שמונה» went out as «Анальк - это деньги» (Whisper heard English in it)."""
+    def languages(self, he, score):
+        import phrases
+        heard = []
+        lex = types.SimpleNamespace(hebrew=lambda t: score)
+        f = types.SimpleNamespace(suspect=lambda t: True, lexicon=lex, heard=lambda a, o: heard.append(1) or [])
+        me = types.SimpleNamespace(foreign=f, buf_start=0.0, buf=[], note=lambda **k: None)
+        c = types.SimpleNamespace(lang="he", start=0.0, last_end=lambda: 1.0, id=1)
+        out = phrases.Phrases._languages(me, c, he, "Нажмите 8.")
+        return out, heard
+
+    def test_press_stays_hebrew(self):
+        self.assertEqual(self.languages("אנא הקישו שמונה.", .67), (("Нажмите 8.", []), []))
+
+    def test_other_still_checked(self):   # no press, or hardly Hebrew: the language check runs as before
+        self.assertEqual(self.languages("לילכדמה בלורת אל-ערביה", .67)[0], ("Нажмите 8.", []))
+        self.assertEqual(self.languages("אנא הקישו שמונה.", .3)[0], ("Нажмите 8.", []))
 
 
 if __name__ == "__main__":
