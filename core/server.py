@@ -6,6 +6,8 @@ Clients connect to ws://127.0.0.1:8770/ws through Tailscale Serve (https on the 
 client -> server
   binary frame : PCM signed 16-bit little-endian, 16 kHz, mono (any length; 100 ms is typical)
   text frame   : {"t":"hello", "device":"pixel", "mode":"call"|"meeting", "other_gender":"m"|"f"|null}   (first, optional)
+                 hello may carry "voice": {"f": "emma", "m": "adam"} (BlueTTS stock voices): each final's Russian is then
+                 read by BlueTTS and sent as {"t":"voice", "id":n, "sr":16000, "pcm":<base64 int16>} (17.12)
                  {"t":"gender", "other":"m"|"f"|null}                        (any time, optional)
                  {"t":"ping", "c":<client ms>}                               (echoed back as pong)
 server -> client (JSON text frames)
@@ -168,6 +170,41 @@ class Models:
 MODELS = None
 ADMIN = None                                       # admin.Admin: /admin, pause, restart, stop
 POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+VOICE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+
+class BlueVoice:
+    """The translation read in Russian by BlueTTS (blue_tts.py --serve in $BLUE_PY), for a client that asks for it in
+    hello ("voice": {"f": "emma", "m": "adam"}); started at the first such client, one queue for all (17.12)."""
+    def __init__(self):
+        self.p = None; self.lock = threading.Lock(); self.dead = ""
+
+    def _start(self):
+        py = os.environ.get("BLUE_PY") or os.path.expanduser("~/Dev/assistant/.venv/bin/python")
+        env = dict(os.environ, BLUE_THREADS="2")
+        self.p = subprocess.Popen([py, os.path.join(HERE, "blue_tts.py"), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+        while True:
+            line = self.p.stdout.readline()
+            if not line: raise RuntimeError("blue_tts did not start")
+            if json.loads(line).get("t") == "ready": return
+
+    def say(self, text, voice):
+        """PCM 16 kHz as base64, or None."""
+        with self.lock:
+            if self.dead: return None
+            try:
+                if self.p is None or self.p.poll() is not None: self._start()
+                self.p.stdin.write(json.dumps({"id": 1, "text": text, "voice": voice, "lang": "ru"}, ensure_ascii=False) + "\n")
+                self.p.stdin.flush()
+                while True:
+                    j = json.loads(self.p.stdout.readline())
+                    if j.get("id") == 1: return j.get("pcm")
+            except Exception as e:
+                self.dead = str(e)[:200]; print(f"blue voice off: {self.dead}", flush=True); return None
+
+
+BLUE = BlueVoice()
 SESSIONS = {}
 IDS = itertools.count(1)
 
@@ -232,6 +269,7 @@ async def handler(ws):
     device, mode = ws.request.headers.get("X-Tirgum-Device", "client"), "call"
     sess = None; loop = asyncio.get_running_loop(); pending = collections.deque(); busy = False
     other = None                                    # the other side's gender as the client set it ("m", "f" or None)
+    voices = {}                                     # BlueTTS voices the client asked for: the translation read in Russian
 
     async def heartbeat():
         while True:
@@ -246,8 +284,18 @@ async def handler(ws):
                 for _ in range(dropped): pending.popleft()
                 sess.note(t="dropped", chunks=dropped)
             pcm = pending.popleft()
-            for ev in await loop.run_in_executor(POOL, sess.audio, pcm): await send_json(ev)
+            for ev in await loop.run_in_executor(POOL, sess.audio, pcm):
+                await send_json(ev)
+                ru = ev.get("ru") or ""
+                if ev.get("t") == "final" and voices and ru.strip() and not ru.startswith("["): asyncio.create_task(speak(ev["id"], ru))
         busy = False
+
+    async def speak(cid, ru):
+        voice = voices.get("f") if sess is not None and sess.ph.other == "f" else voices.get("m") or voices.get("f")
+        t0 = time.time()
+        pcm = await loop.run_in_executor(VOICE_POOL, BLUE.say, ru, voice)
+        if pcm: await send_json({"t": "voice", "id": cid, "sr": 16000, "pcm": pcm})
+        if sess is not None: sess.note(t="voice", id=cid, voice=voice, ok=bool(pcm), ms=round((time.time() - t0) * 1000))
 
     hb = asyncio.create_task(heartbeat())
     try:
@@ -266,6 +314,7 @@ async def handler(ws):
             elif d.get("t") == "hello":
                 device = str(d.get("device", device))[:40]; mode = d.get("mode", mode) if d.get("mode") in ("call", "meeting") else mode
                 if "other_gender" in d: other = d["other_gender"] if d["other_gender"] in ("m", "f") else None
+                if isinstance(d.get("voice"), dict): voices = {g: str(v)[:20] for g, v in d["voice"].items() if g in ("f", "m")}
                 await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt_name})
             elif d.get("t") == "gender":
                 other = d.get("other") if d.get("other") in ("m", "f") else None

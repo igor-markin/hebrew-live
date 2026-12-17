@@ -236,6 +236,22 @@ class BlueTts:
         return self.vocoder.run(None, {"latent": x})[0].reshape(-1).astype(np.float32)
 
 
+def ru_ipa(text):
+    """Russian IPA for BlueV3's «ru» (17.12, the translation read in Russian): espeak-ng's, without its tie marks."""
+    import subprocess
+    out = subprocess.run(["espeak-ng", "-v", "ru", "-q", "--ipa=3", text], capture_output=True, text=True, timeout=10).stdout
+    return " ".join(out.replace("\u200d", "").replace("_", "").split())
+
+
+def to16(w44):
+    """44.1 kHz → 16 kHz through the spectrum (no aliasing), int16 bytes."""
+    n = int(len(w44) * 16000 / 44100)
+    if n < 2: return b""
+    f = np.fft.rfft(w44)[: n // 2 + 1]
+    y = np.fft.irfft(f, n) * (n / len(w44))
+    return (np.clip(y, -1, 1) * 32767).astype("<i2").tobytes()
+
+
 def to48(w44):
     n = int(len(w44) * 48000 / 44100)
     return np.interp(np.arange(n) * (44100 / 48000), np.arange(len(w44)), w44).astype(np.float32)
@@ -248,7 +264,7 @@ def write_wav(path, x, sr=48000):
 
 def serve():
     prov = os.environ.get("BLUE_PROVIDER", "cpu")
-    tts = BlueTts(provider=prov); cache = {}
+    tts = BlueTts(threads=int(os.environ.get("BLUE_THREADS", "4")), provider=prov); cache = {}
 
     def voice(name):
         if name not in cache: cache[name] = tts.stock(name)
@@ -269,6 +285,19 @@ def serve():
     for line in sys.stdin:
         try:
             j = json.loads(line)
+            if j.get("lang") == "ru":                              # Russian, answered as base64 PCM 16 kHz (server.py)
+                import base64
+                t0 = time.perf_counter(); rng = np.random.default_rng(0); parts = []
+                for c in tts.chunks(j["text"]):
+                    ipa = ru_ipa(c)
+                    if ipa: parts.append(tts.infer(encode_tagged(ipa, "ru", tts.c2i, tts.pad, *tts.tag), voice(j.get("voice", "adam")),
+                                                   float(j.get("speed", 1.0)), rng))
+                w = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+                pk = float(np.max(np.abs(w))) if len(w) else 0
+                if pk > tts.peak: w = w * (tts.peak / pk)
+                print(json.dumps({"id": j.get("id"), "pcm": base64.b64encode(to16(w)).decode(), "sr": 16000,
+                                  "ms": round((time.perf_counter() - t0) * 1000), "secs": round(len(w) / tts.sr, 2)}), flush=True)
+                continue
             w, ipa, g_ms, m_ms = tts.synthesize(j["text"], voice(j.get("voice", "igor")), float(j.get("speed", 1.0)),
                                                 int(j.get("speaker", 0)), int(j.get("target", 0)))
             write_wav(j["out"], to48(w))
