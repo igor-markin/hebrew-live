@@ -174,6 +174,9 @@ class Phrases:
         # a menu's «אנא הקישו שמונה» is Hebrew, whatever Whisper hears in it (17.12 17:27: «Analk is us money»)
         if append_live.PRESS_HE.search(he) and re.search(r"\d|כוכבית|סולמית", tt.hebrew(he)) and f.lexicon.hebrew(he) >= foreign.MENU_HEBREW:
             return ru, []
+        # every word a Hebrew word: the phrase is Hebrew, whatever Whisper hears in it (17.12 18:32: «רגע,» went out as
+        # «Я становлюсь с тобой», «I got you»)
+        if f.lexicon.hebrew(he) >= foreign.ALL_HEBREW: return ru, []
         a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3); b = c.last_end() + .3
         audio = self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
         if len(audio) < RATE // 2: return ru, []
@@ -318,7 +321,8 @@ class Phrases:
             if old and not lt.SENTENCE.search(old) and new.endswith('.') and not lt.SENTENCE.search(he.rstrip()):
                 new = new[:-1]                       # a phrase cut at a pause: no full stop of its own, as Bergamot's
             if not lt.says_something(new) or lt.has_hebrew(new): why = "empty"
-            elif old and len(new.split()) < .6 * len(old.split()): why = "short"
+            # a phrase of one or two words: Bergamot's «Подожди, подожди» is no longer than MiLMMT's «Подождите,» (17.12 18:32)
+            elif old and len(he.split()) >= 3 and len(new.split()) < .6 * len(old.split()): why = "short"
             elif not set(append_live.AppendLive._mismatches(he, new)) <= set(append_live.AppendLive._mismatches(he, old)): why = "mismatch"
             elif lt.same_text(new, old): why = "same"
         used = bool(new) and not why
