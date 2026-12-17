@@ -135,6 +135,25 @@ For the server started at login (launchd), put the variables into `core/server.e
 for example `TIRGUM_FINAL_ASR=whisper`. `run-server.sh` reads that file. Then restart the server with
 `launchctl kickstart -k gui/$(id -u)/com.markin.tirgum-core`.
 
+### MiLMMT: the final translation
+
+With `TIRGUM_FINAL_MT=milmmt` every settled phrase is translated again by MiLMMT-46 4B (`final_mt.py`) in the
+background, and its text replaces Bergamot's when its numbers agree with the Hebrew and the usual checks pass; the
+drafts stay Bergamot. It runs in its own Python (`core/mt-venv`, `requirements-mt.txt`) with the model in
+`core/models/milmmt-4b` (`translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX`, Gemma license):
+
+    uv venv -p 3.12 mt-venv && VIRTUAL_ENV=$PWD/mt-venv uv pip install -r requirements-mt.txt
+    hf download translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX --local-dir models/milmmt-4b
+
+| Variable | Default | What |
+|---|---|---|
+| `TIRGUM_FINAL_MT` | off | `milmmt` turns the final translation on |
+| `TIRGUM_FINAL_MT_PY` | `core/mt-venv/bin/python` | the Python with mlx-lm |
+| `TIRGUM_FINAL_MT_MODEL` | `core/models/milmmt-4b` | the model folder (or a Hugging Face repo id) |
+| `TIRGUM_FINAL_MT_MIN_FREE_MB` | `5000` | below this much free memory at start MiLMMT is not loaded |
+
+`/health` says `final_mt`; the session log has a `final_mt` line for every phrase (taken, or why not).
+
 The server's log says `final asr on (…)` or `final asr off (why)`, and `/health` says it in `final_asr`. If the worker
 stops or does not answer in 15 s, the pass turns itself off until the server restarts, and the phrases keep the
 zipformer's text. To turn the pass off, remove the variable and restart the server.

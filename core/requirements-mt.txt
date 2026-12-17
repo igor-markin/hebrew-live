@@ -1,0 +1,15 @@
+# MiLMMT's final translation (final_mt.py) runs in its own Python with mlx-lm (core/mt-venv), not in the server's venv
+# nor in mlx-venv (Whisper's). Apple Silicon only. The model: core/models/milmmt-4b (translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX,
+# Gemma license).
+mlx==0.32.5
+mlx-metal==0.32.5
+mlx-lm==0.32.2
+transformers==5.27.1
+tokenizers==0.23.3
+numpy==2.5.5
+huggingface-hub==2.7.0
+jinja2==3.1.6
+safetensors==0.8.0
+sentencepiece==0.2.3
+protobuf==7.37.0
+pyyaml==6.0.5

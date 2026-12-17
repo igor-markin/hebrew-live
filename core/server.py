@@ -72,6 +72,8 @@ MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
 MIN_FREE_MB = int(os.environ.get("TIRGUM_MIN_FREE_MB", "600"))     # refuse a new session below this much free memory
 FINAL_ASR = os.environ.get("TIRGUM_FINAL_ASR", "").strip().lower()   # "whisper": Whisper's final pass (final_asr.py); off by default
 FINAL_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MIN_FREE_MB", "3000"))   # Whisper turbo takes about 2.5 GB
+FINAL_MT = os.environ.get("TIRGUM_FINAL_MT", "").strip().lower()     # "milmmt": the final translation with MiLMMT (final_mt.py); off by default
+FINAL_MT_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MT_MIN_FREE_MB", "5000"))   # MiLMMT 4B takes about 3 GB; a margin stays
 REC_DIR = os.path.join(HERE, "recordings")
 RATE = 16000
 
@@ -100,7 +102,7 @@ class Models:
     """Loaded once, in the background, so the server answers (with "loading") right after start."""
     def __init__(self):
         self.ready = threading.Event(); self.err = ""; self.rec = None; self.translator = None; self.mt_name = ""; self.foreign = None
-        self.final = None; self.final_info = "off"
+        self.final = None; self.final_info = "off"; self.final_mt = None; self.final_mt_info = "off"
         self.asr_lock = threading.Lock(); self.mt_lock = threading.Lock()
         threading.Thread(target=self.load, daemon=True).start()
 
@@ -119,17 +121,33 @@ class Models:
 
                 def engine(texts, src, dst):
                     with self.mt_lock: return [nllb(x, src, dst) for x in texts]
-            self.translator = clause_mt.Translator(engine, dictionary, self.mt_name)
+            self.load_final_mt()
+            self.translator = clause_mt.Translator(engine, dictionary, self.mt_name, final=self.final_mt)
             lex = foreign.Lexicon.load() if os.environ.get("TIRGUM_FOREIGN", "1") != "0" else None
             if lex and os.path.isdir(os.path.join(xl_worker.M, "parakeet")):
                 self.foreign = foreign.Check(xl_worker.ru_recognizer(), lex, threading.Lock())
             self.load_final()
             print(f"models ready in {time.time() - t:.1f}s, MT {self.mt_name}, dictionary {dictionary.info()}, "
-                  f"foreign check {'on' if self.foreign else 'off'}, final asr {self.final_info}", flush=True)
+                  f"foreign check {'on' if self.foreign else 'off'}, final asr {self.final_info}, final mt {self.final_mt_info}", flush=True)
             self.ready.set()
         except Exception as e:
             self.err = str(e); print(f"models failed: {e}", flush=True)
 
+
+    def load_final_mt(self):
+        """MiLMMT for the final translations, only with TIRGUM_FINAL_MT=milmmt and enough free memory; Bergamot otherwise."""
+        if FINAL_MT in ("", "0", "off", "none"): return
+        if FINAL_MT != "milmmt":
+            self.final_mt_info = f"off (TIRGUM_FINAL_MT={FINAL_MT!r}: only 'milmmt' is known)"; return
+        free = free_mb()
+        if free is not None and free < FINAL_MT_MIN_FREE_MB:
+            self.final_mt_info = f"off ({free} MB free < {FINAL_MT_MIN_FREE_MB})"; return
+        try:
+            import final_mt
+            self.final_mt = final_mt.FinalMt()
+            self.final_mt_info = f"on (milmmt {os.path.basename(self.final_mt.model.rstrip('/'))}, loaded in {self.final_mt.load_s}s)"
+        except Exception as e:
+            self.final_mt = None; self.final_mt_info = f"off ({e})"
 
     def load_final(self):
         """Whisper's final pass, only with TIRGUM_FINAL_ASR=whisper and enough free memory; without it the server works as before."""
@@ -164,6 +182,7 @@ class Session:
         self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
         self.log = open(base + ".jsonl", "w", encoding="utf-8")
         self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name,
+                  final_mt="milmmt" if MODELS.final_mt is not None and not MODELS.final_mt.dead else None,
                   final_asr="whisper" if MODELS.final is not None and not MODELS.final.dead else None)
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
                                  foreign=MODELS.foreign, final=MODELS.final)
@@ -268,9 +287,10 @@ def make_gate(dev):
 
     def gate(conn, req):
         if req.path == "/health":
-            fin = MODELS.final
+            fin = MODELS.final; fmt = MODELS.final_mt
             body = json.dumps({"ok": MODELS.ready.is_set(), "err": MODELS.err, "sessions": len(SESSIONS), "free_mb": free_mb(),
-                               "final_asr": ("whisper" if not fin.dead else f"failed: {fin.dead}") if fin is not None else MODELS.final_info})
+                               "final_asr": ("whisper" if not fin.dead else f"failed: {fin.dead}") if fin is not None else MODELS.final_info,
+                               "final_mt": ("milmmt" if not fmt.dead else f"failed: {fmt.dead}") if fmt is not None else MODELS.final_mt_info})
             return conn.respond(http.HTTPStatus.OK, body + "\n")
         if req.path != "/ws":
             return conn.respond(http.HTTPStatus.NOT_FOUND, "not found\n")

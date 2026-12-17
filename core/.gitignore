@@ -23,3 +23,4 @@ lex/
 # Whisper's final pass: its Python (requirements-mlx.txt) and the server's local settings (run-server.sh)
 mlx-venv/
 server.env
+mt-venv/

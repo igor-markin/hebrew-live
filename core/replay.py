@@ -48,8 +48,11 @@ def make_translator(kind):
     import clause_mt, terms
     if kind == "bergamot":
         import mt_bergamot
-        b = mt_bergamot.Bergamot()
-        return clause_mt.Translator(b.translate_batch, terms.Terms.load(), "bergamot")
+        b = mt_bergamot.Bergamot(); fin = None
+        if os.environ.get("TIRGUM_FINAL_MT", "").strip().lower() == "milmmt":
+            import final_mt
+            fin = final_mt.FinalMt(); print(f"final mt: milmmt, loaded in {fin.load_s}s")
+        return clause_mt.Translator(b.translate_batch, terms.Terms.load(), "bergamot", final=fin)
     import xl_worker
     m = xl_worker.MT()
     return clause_mt.Translator(lambda texts, s, d: [m(t, s, d) for t in texts], terms.Terms.load(), "nllb")
