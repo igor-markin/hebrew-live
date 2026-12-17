@@ -166,9 +166,9 @@ Whisper's text and how long it took.
 `https://<mac>.<tailnet>.ts.net:8770/admin` (the same port and Tailscale Serve as the phones; no new port). In Russian,
 for a phone screen too:
 
-- **Состояние**: up since, the git commit (and whether the code on disk is newer), live calls (device, mode, how long,
-  the other side's gender), free memory, the models (recognizer, translator, Whisper on/off and why, the language
-  check), the dictionary's size, the last 50 lines of the log with errors marked. It refreshes every 3 s.
+- **Состояние**: four tiles first (calls now, free memory, recognition, translation; a sign and a word with each), then up since, the git commit (and whether the code on disk is newer), live calls (device, mode, how long,
+  the other side's gender), free memory, the models (recognizer, translator, Whisper and MiLMMT on/off and why, the language
+  check; a warning when the free memory is below what a restart needs to load them), the dictionary's size, the last 50 lines of the log with errors marked. It refreshes every 3 s.
 - **Управление**: pause new calls (they get `busy` with a message; live calls go on; a restart opens again), restart
   (live calls are closed after a confirm, their recordings finished; the process exits and launchd starts it again in
   about 10 s; the page waits for the new process), stop (asks for the word «СТОП»: the server closes and runs
@@ -179,7 +179,8 @@ for a phone screen too:
   and memory limits), with their defaults and the values running now. Saving validates them and writes
   `core/server.env`, keeping its other lines; «Применить и перезапустить» saves and restarts.
 - **Звонки**: the recordings (time, device, length, phrases, Whisper taken), one call's phrases in Hebrew and Russian
-  with the zipformer's and Whisper's texts and why Whisper's was not taken, the gender changes, the audio (seek to a
+  with the zipformer's and Whisper's texts and why Whisper's was not taken, Bergamot's and MiLMMT's
+  translations and why MiLMMT's was not taken, the gender changes, the audio (seek to a
   phrase), and delete (WAV and JSONL, after a confirm; not a call still going).
 
 Access: every `/admin` request needs a `Tailscale-User-Login` from the allowlist, also with `--dev`. Changes are POST

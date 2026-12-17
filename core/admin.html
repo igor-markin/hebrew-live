@@ -73,6 +73,14 @@
   dialog input { font: inherit; padding: 8px; width: 100%; border: 1px solid var(--line); border-radius: 6px; margin: 6px 0 12px; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.18); z-index: 20; }
   #toast[hidden] { display: none; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+  .tile b { font-size: 13px; color: var(--muted); font-weight: 500; }
+  .tile .big { font-size: 22px; font-weight: 650; line-height: 1.2; }
+  .tile.bad { border-color: var(--bad); } .tile.warn { border-color: var(--warn); }
+  .subject { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .cmp { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 14px; margin-top: 4px; }
+  .cmp span:nth-child(odd) { color: var(--muted); }
   .link { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
   @media (max-width: 640px) {
     main { padding: 10px 10px 60px; }
@@ -101,6 +109,7 @@
 </header>
 <main>
   <section id="tab-status">
+    <div class="tiles" id="tiles"></div>
     <div class="card"><h2>Сервер</h2><div class="grid" id="server"></div></div>
     <div class="card"><h2>Звонки сейчас</h2><div id="sessions"></div></div>
     <div class="card"><h2>Модели</h2><div class="grid" id="models"></div></div>
@@ -193,6 +202,29 @@ function ask(title, html, okText, needWord) {
 }
 
 // ---------- status
+const MTN = {bergamot: "Bergamot", nllb: "NLLB 1.3B"};
+function short(t) { return String(t || "").replace(/^Merge pull request (#\d+) from [^/]+\/(\S+)/, "PR $1 · $2"); }
+function onOff(x) { const broke = /сломал/.test(x.info || ""); return x.on ? badge("ok", "✓", "включён") : badge(broke ? "bad" : "info", broke ? "✖" : "○", broke ? "сломался" : "выключен"); }
+/** What a restart would load with the memory free now. */
+function memNote(d) {
+  const L = d.load_min_free_mb || {}, out = [];
+  if (d.free_mb == null) return "";
+  if (L.milmmt && d.models.final_mt && d.models.final_mt.on && d.free_mb < L.milmmt) out.push(`MiLMMT при перезапуске не загрузится (нужно ${L.milmmt} МБ)`);
+  if (L.whisper && d.models.final.on && d.free_mb < L.whisper) out.push(`Whisper при перезапуске не загрузится (нужно ${L.whisper} МБ)`);
+  return out.length ? `<div class="small" style="color:var(--warn);font-weight:600">! ${esc(out.join("; "))}</div>` : "";
+}
+function tiles(d) {
+  const m = d.models, fm = m.final_mt || {on: false}, low = d.free_mb != null && d.free_mb < d.min_free_mb;
+  const L = d.load_min_free_mb || {}, tight = d.free_mb != null && fm.on && L.milmmt && d.free_mb < L.milmmt;
+  const t = (cls, label, big, sub) => `<div class="tile${cls ? " " + cls : ""}"><b>${label}</b><div class="big">${big}</div><div class="small muted">${sub}</div></div>`;
+  return [
+    t("", "Звонки сейчас", d.sessions.length + " из " + d.max_sessions, d.paused ? "⏸ приём на паузе" : "✓ приём открыт"),
+    t(low ? "bad" : tight ? "warn" : "", "Свободная память", d.free_mb == null ? "—" : (d.free_mb / 1024).toFixed(1).replace(".", ",") + " ГБ",
+      low ? "✖ мало: звонок не начнётся" : tight ? "! мало для MiLMMT при перезапуске" : "✓ хватает"),
+    t("", "Распознавание", m.final.on ? "Whisper" : "Зипформер", m.final.on ? "✓ второй проход включён" : "○ без второго прохода"),
+    t("", "Перевод", fm.on ? "MiLMMT" : (MTN[m.mt] || m.mt || "—"), fm.on ? "✓ чистовик MiLMMT, черновик " + (MTN[m.mt] || m.mt) : "○ без чистовика"),
+  ].join("");
+}
 const STATES = {ready: ["ok", "✓", "Работает"], paused: ["warn", "⏸", "Пауза: новые звонки не принимаются"], loading: ["info", "…", "Загружает модели"],
                 error: ["bad", "✖", "Ошибка"], stopping: ["warn", "⟳", "Останавливается"], down: ["bad", "✖", "Не отвечает"]};
 function showState(s) { const [k, sign, w] = STATES[s] || STATES.down; const el = $("#state"); el.className = "badge " + k; el.textContent = sign + " " + w; }
@@ -210,11 +242,10 @@ async function refresh() {
   const v = d.version;
   $("#server").innerHTML = [
     ["Работает с", when(d.started) + " (" + dur(d.uptime_s) + ")"],
-    ["Версия", v.commit ? `<code>${esc(v.commit)}</code> ${esc(v.subject)}${v.dirty ? " " + badge("warn", "!", "код изменён после коммита") : ""}` +
+    ["Версия", v.commit ? `<code>${esc(v.commit)}</code> <span class="subject" title="${esc(v.subject)}">${esc(short(v.subject))}</span>${v.dirty ? " " + badge("warn", "!", "код изменён после коммита") : ""}` +
       (v.behind ? "<br>" + badge("warn", "↻", "на диске новее: " + v.disk + ", нужен перезапуск") : "") : "неизвестна"],
     ["Свободная память", d.free_mb == null ? "—" : (d.free_mb < d.min_free_mb ? badge("bad", "✖", d.free_mb + " МБ — мало") : d.free_mb + " МБ") +
-      ` <span class="muted small">(звонок не начнётся ниже ${d.min_free_mb} МБ)</span>`],
-    ["Звонков", d.sessions.length + " из " + d.max_sessions],
+      `<div class="muted small">звонок не начнётся ниже ${d.min_free_mb} МБ${memNote(d)}</div>`],
     ["Приём новых звонков", d.paused ? badge("warn", "⏸", "на паузе") : badge("ok", "✓", "открыт")],
     ["Автозапуск (launchd)", d.launchd.managed ? badge("ok", "✓", "да") : badge("warn", "!", "нет: запущен вручную")],
   ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
@@ -222,14 +253,17 @@ async function refresh() {
   $("#sessions").innerHTML = d.sessions.length ? `<table class="sess"><thead><tr><th>Устройство</th><th>Режим</th><th>Идёт</th><th>Собеседник</th></tr></thead><tbody>` +
     d.sessions.map((s) => `<tr><td><b>${esc(s.device)}</b></td><td>${s.mode === "meeting" ? "встреча" : "звонок"}</td><td>${dur(s.seconds)}</td><td>${G[s.other] || "по ивриту"}</td></tr>`).join("") +
     "</tbody></table>" : '<span class="muted">Сейчас никто не подключён.</span>';
-  const m = d.models, f = m.final;
+  const m = d.models, f = m.final, fm = m.final_mt || {on: false, info: "нет в этой версии сервера"};
+  $("#tiles").innerHTML = tiles(d);
   const dic = m.dictionary ? `словарь: ${m.dictionary.vocabulary}, общие термины: ${m.dictionary.shared_terms}` : "не загружен";
   $("#models").innerHTML = [
     ["Состояние", m.ready ? badge("ok", "✓", "загружены") : d.err ? badge("bad", "✖", d.err) : badge("info", "…", "загружаются")],
     ["Распознавание", m.asr ? esc(m.asr) : "—"],
-    ["Перевод", m.mt ? esc(m.mt) : "—"],
-    ["Whisper (второй проход)", (f.on ? badge("ok", "✓", "включён") : badge(/сломал/.test(f.info) ? "bad" : "info", /сломал/.test(f.info) ? "✖" : "○", "выключен")) +
+    ["Перевод", (m.mt ? esc(MTN[m.mt] || m.mt) + ' <span class="small muted">— черновик</span>' : "—") +
+      (fm.on ? '<div>MiLMMT-4B <span class="small muted">— чистовик</span></div>' : "")],
+    ["Whisper (второй проход)", onOff(f) +
       `<div class="small muted">${esc(f.info === "off" ? "не включён в настройках" : f.info)}</div>`],
+    ["MiLMMT (чистовой перевод)", onOff(fm) + `<div class="small muted">${esc(fm.info === "off" ? "не включён в настройках" : fm.info)}</div>`],
     ["Проверка русского/английского", m.foreign ? badge("ok", "✓", "включена") : badge("info", "○", "выключена")],
     ["Словарь", esc(dic)],
   ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
@@ -318,6 +352,8 @@ $("#btn-apply").onclick = () => saveSettings(true);
 const REASON = {sentence: "конец предложения", silence: "тишина", pause: "пауза", clause: "граница части фразы", length: "длинная речь", stopped: "звонок закончился"};
 const STATE = {same: "перевод не изменился", replaced: "перевод уточнён", kept: "оставлен черновик", skipped: "без уточнения"};
 const REJ = {short: "мало речи", far: "слишком не похоже на зипформер", same: "то же самое, что у зипформера", empty: "Whisper ничего не услышал", mt: "не удалось перевести", error: "ошибка Whisper", menu: "потерял «нажмите» из меню"};
+const MTWHY = {names: "потерял название из словаря", same: "тот же перевод", short: "короче черновика", mismatch: "слова не сходятся с ивритом", empty: "пустой", late: "не успел",
+               error: "ошибка", numbers: "числа не сходятся", hebrew: "остался иврит", length: "странная длина"};
 const WHO = {m: "👨 мужчина", f: "👩 женщина", null: "угадывать по ивриту"};
 const WHY = {start: "задано телефоном при подключении", client: "переключено на телефоне", guess: "угадано по ивриту"};
 
@@ -327,7 +363,7 @@ async function loadCalls() {
   $("#calls").innerHTML = d.calls && d.calls.length ? d.calls.map((c) => `<div class="call" data-name="${esc(c.name)}" tabindex="0" role="button">
       <div><b>${esc(c.time)}</b> · ${esc(c.device)}${c.live ? " " + badge("ok", "●", "идёт сейчас") : ""}</div>
       <div class="muted">${dur(c.seconds)}</div>
-      <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · фраз: ${c.cards}${c.whisper_tries ? ` · Whisper взят: ${c.whisper_used} из ${c.whisper_tries}` : ""}${c.gender_changes ? ` · смен пола: ${c.gender_changes}` : ""}</div>
+      <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · фраз: ${c.cards}${c.whisper_tries ? ` · Whisper взят: ${c.whisper_used} из ${c.whisper_tries}` : ""}${c.milmmt_tries ? ` · MiLMMT взят: ${c.milmmt_used} из ${c.milmmt_tries}` : ""}${c.gender_changes ? ` · смен пола: ${c.gender_changes}` : ""}</div>
       <div class="small muted">${(c.bytes / 1048576).toFixed(1)} МБ</div></div>`).join("") : '<span class="muted">Записей нет.</span>';
   document.querySelectorAll(".call").forEach((el) => { el.onclick = () => openCall(el.dataset.name); el.onkeydown = (e) => { if (e.key === "Enter") openCall(el.dataset.name); }; });
 }
@@ -340,7 +376,7 @@ async function openCall(name) {
   box.innerHTML = `<div class="row" style="justify-content:space-between"><button class="link" id="back">← Все звонки</button>
       <button class="act danger" id="del"${c.live ? " disabled" : ""}>Удалить звонок</button></div>
     <h2 style="margin-top:12px">${esc(c.time)} · ${esc(c.device)}</h2>
-    <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · ${dur(c.seconds)} · фраз: ${c.cards.length} · перевод: ${esc(c.mt || "—")} · Whisper: ${c.final_asr ? "включён" : "выключен"}${c.live ? " · " + badge("ok", "●", "идёт сейчас") : ""}</div>
+    <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · ${dur(c.seconds)} · фраз: ${c.cards.length} · перевод: ${esc(MTN[c.mt] || c.mt || "—")}${c.final_mt ? " + MiLMMT" : ""} · Whisper: ${c.final_asr ? "включён" : "выключен"}${c.live ? " · " + badge("ok", "●", "идёт сейчас") : ""}</div>
     ${c.has_wav ? `<audio id="player" controls preload="metadata" src="/admin/audio/${encodeURIComponent(c.name)}.wav"></audio>` : '<p class="muted">Звука нет.</p>'}
     <div>${items.map((i) => i.html).join("") || '<p class="muted">Фраз нет.</p>'}</div>`;
   $("#back").onclick = loadCalls;
@@ -366,9 +402,15 @@ function phrase(x) {
       <div class="small muted">Зипформер:</div><div class="he" lang="he">${esc(w.he_zipformer)}</div><div class="ru">${esc(w.ru_zipformer)}</div>
       <div class="small muted">Whisper${w.cer != null ? " (отличие " + Math.round(w.cer * 100) + " %)" : ""}${w.ms ? ", " + Math.round(w.ms) + " мс" : ""}${w.voiced_s != null ? ", речи " + w.voiced_s + " с" : ""}:</div>
       <div class="he" lang="he">${esc(w.he_whisper || "—")}</div><div class="ru">${esc(w.ru_whisper || "—")}</div>${w.err ? `<div class="small">${badge("bad", "✖", w.err)}</div>` : ""}</details>` : "";
+  const mt = x.milmmt;
+  if (mt) wb += " " + (mt.used ? badge("ok", "✓", "перевод MiLMMT") : badge("info", "○", "MiLMMT не взят: " + (MTWHY[mt.why] || mt.why || "?")));
+  const mdet = mt ? `<details><summary>Bergamot и MiLMMT</summary><div class="cmp">
+      <span>Bergamot</span><span class="ru">${esc(mt.ru_bergamot || "—")}</span>
+      <span>MiLMMT${mt.ms ? ", " + Math.round(mt.ms) + " мс" : ""}</span><span class="ru">${esc(mt.ru_milmmt || "—")}</span></div>
+      ${mt.err ? `<div class="small">${badge("bad", "✖", mt.err)}</div>` : ""}</details>` : "";
   return `<div class="ph"><div class="meta"><b>#${x.id}</b>${a != null ? `<button class="link" data-seek="${Math.max(0, a - 0.3)}">▶ ${clock(a)}</button>` : ""}
       <span>${esc(REASON[x.reason] || x.reason || "")}</span>${x.state ? "<span>· " + esc(STATE[x.state] || x.state) + "</span>" : ""}${x.foreign ? "<span>· " + esc(foreignText(x.foreign)) + "</span>" : ""} ${wb}</div>
-    <div class="he" lang="he">${esc(x.he)}</div><div class="ru" lang="ru">${esc(x.ru)}</div>${det}</div>`;
+    <div class="he" lang="he">${esc(x.he)}</div><div class="ru" lang="ru">${esc(x.ru)}</div>${det}${mdet}</div>`;
 }
 function event(e) {
   if (e.t === "gender") return `<div class="gender info">⚥ ${clock(e.at)} · собеседник: <b>${WHO[e.other] || WHO.null}</b> (было: ${WHO[e.was] || WHO.null}; ${esc(WHY[e.why] || e.why || "")})</div>`;
