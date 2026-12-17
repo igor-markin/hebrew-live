@@ -10,11 +10,11 @@ where there is one session), the genders of the call, and gives the screen the n
 Stops: 'end' (the sentence is translated to its end), 'frontier' (up to `upto`), 'cap' (cut at `max_new`), 'error',
 'cancel'.
 """
-import time
+import concurrent.futures, time
 
 import regex as re
 
-import gender, live_text as lt, translator_text as tt
+import gender, live_text as lt, number_guard, translator_text as tt
 
 GENDER = True          # LiveSettings.gender
 # Words a piece of a sentence often starts with, lowercased when they continue it.
@@ -33,11 +33,28 @@ def words_of(text):
 
 
 class Translator:
-    """The engine and the dictionary, shared by all sessions. `engine(texts, src, dst)` translates a batch."""
+    """The engine and the dictionary, shared by all sessions. `engine(texts, src, dst)` translates a batch.
+    `final` (final_mt.FinalMt or None): the settled phrases' translation, in the background (`final_submit`)."""
 
-    def __init__(self, engine, terms, name="bergamot"):
-        self.engine, self.terms, self.name = engine, terms, name
+    def __init__(self, engine, terms, name="bergamot", final=None):
+        self.engine, self.terms, self.name, self.final = engine, terms, name, final
         self.last_ms = 0.0; self.terms_lost = False
+        self._bg = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="final-mt") if final else None
+
+    def final_submit(self, text):
+        """MiLMMT's translation of a settled Hebrew phrase, off the session's thread: a Future of
+        {"ru": the text (translator_text.russian applied) or None, "why": why not taken, "ms", "wait_ms"}; None when off."""
+        if self.final is None or self.final.dead: return None
+        return self._bg.submit(self._final, text)
+
+    def _final(self, text):
+        import final_mt
+        source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot; no term marks
+        try: r = self.final.translate(source)
+        except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
+        ru = r["ru"]
+        why = final_mt.usable(source, ru, number_guard.check(source, ru, "he", "ru"))
+        return {"ru": None if why else tt.russian(ru), "why": why or None, "raw": ru, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
 
     def translate_text(self, text, src="he", dst="ru"):
         if src == dst: return text
@@ -114,6 +131,13 @@ class ClauseMt:
         greeted = lt.greeting_words(text, r.words)
         if greeted is not r.words: r = Result(greeted, r.stop, r.end_mark, r.tokens)
         return self._gendered(text, forced, r, why)
+
+    def polish(self, text, words):
+        """A whole phrase's translation from elsewhere (MiLMMT) through the same greeting and gender rules as `generate`."""
+        r = Result(words, "end")
+        greeted = lt.greeting_words(text, r.words)
+        if greeted is not r.words: r = Result(greeted, "end")
+        return self._gendered(text, "", r, "final-mt").words
 
     def _gendered(self, text, forced, r, why):
         if not GENDER or not r.words: return r

@@ -13,6 +13,7 @@ import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, 
 
 RATE = 16000
 PAUSE_S = float(os.environ.get("TIRGUM_PAUSE", "0.8"))        # the phone's LiveSettings.pause
+FINAL_MT_WAIT = 3.0                 # s: past this a settled card keeps Bergamot's text and its `final` goes out
 ME = "m"                                                        # LiveSettings.me: the owner, the one the call is translated to
 # Whisper's audio for a card (_span_audio), tried on replays of 16.12: it starts no earlier than SPAN_AFTER_PREV from the
 # previous card's last word (a little before it: a word's time is when the recognizer wrote it, about its end), and ends
@@ -64,6 +65,7 @@ class Phrases:
                                            join=0.0)
         if foreign is not None: self.live.not_menu = foreign.not_menu
         self.last_partial = None; self.last_cards = {}
+        self.pending_mt = {}                                          # card id -> (card, Hebrew, MiLMMT's Future, when sent)
 
     # ---- clocks ----
     def audio_now(self):
@@ -152,6 +154,7 @@ class Phrases:
         else:
             self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, decoded)
         self.live.tick()
+        self._poll_mt()
 
     def finish(self):
         with self.asr_lock:
@@ -160,6 +163,7 @@ class Phrases:
             r = self.rec.get_result_all(self.stream)
         self.live.collect(list(r.tokens), list(r.timestamps), self.stream_start, True, final=True, reason="stopped")
         self.live.finish("stopped")
+        self._poll_mt(wait=True)
 
     def _languages(self, c, he, ru):
         """The phrase's Russian with what was said in Russian or English (foreign.py), and those pieces."""
@@ -280,6 +284,42 @@ class Phrases:
         if not lt.says_something(out) or lt.has_hebrew(out): return ""
         return out
 
+    # ---- MiLMMT's final translation (final_mt.py), in the background ----
+    def _poll_mt(self, wait=False):
+        """Settled cards whose MiLMMT translation came (or is late): the better text replaces Bergamot's, then the card's
+        `final` goes out. The session never waits for MiLMMT (it took 0.57 s a phrase, 0.89 s p90, and held the audio up
+        to 3 s when it ran in line, 17.12); after FINAL_MT_WAIT the card keeps Bergamot's text."""
+        for cid, (c, he, fut, t0) in list(self.pending_mt.items()):
+            late = self.wall() - t0
+            if not fut.done():
+                if wait:
+                    try: fut.result(timeout=max(0.0, FINAL_MT_WAIT - late))
+                    except Exception: pass
+                elif late < FINAL_MT_WAIT: continue
+            del self.pending_mt[cid]
+            self._take_mt(c, he, fut if fut.done() else None, late)
+            self._on_card(c)
+
+    def _take_mt(self, c, he, fut, late):
+        old = c.russian_text(); log = dict(t="final_mt", card=c.id, he=he, ru_bergamot=old, late_s=round(late, 2))
+        try: res = fut.result() if fut is not None else {"ru": None, "why": "late"}
+        except Exception as e: res = {"ru": None, "why": "error", "err": str(e)[:200]}
+        log.update({k: v for k, v in res.items() if k not in ("ru", "why")})
+        new = res.get("ru"); why = res.get("why")
+        if new:
+            new = ' '.join(self.mt.polish(he, lt.words_of(new)))
+            if append_live.WEEKDAYS: new = weekday_guard.fix(he, new)[0]
+            new = ' '.join(lt.balance_quotes(new.split(' ')))
+            if old and not lt.SENTENCE.search(old) and new.endswith('.') and not lt.SENTENCE.search(he.rstrip()):
+                new = new[:-1]                       # a phrase cut at a pause: no full stop of its own, as Bergamot's
+            if not lt.says_something(new) or lt.has_hebrew(new): why = "empty"
+            elif old and len(new.split()) < .6 * len(old.split()): why = "short"
+            elif not set(append_live.AppendLive._mismatches(he, new)) <= set(append_live.AppendLive._mismatches(he, old)): why = "mismatch"
+            elif lt.same_text(new, old): why = "same"
+        used = bool(new) and not why
+        if used: c.refined = new
+        self.note(**log, ru_milmmt=new or None, used=used, why=why)
+
     def _on_card(self, c):
         if c.closed and c.id not in self.card_ends:
             self.card_ends[c.id] = c.last_end()
@@ -299,7 +339,11 @@ class Phrases:
                   "reason": c.reason, "state": c.final_state}
             if getattr(c, "heard", None): ev["asr"] = "whisper"
             self.emit(ev)
-        if c.settled and not c.sent_final:
+        if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
+            c.mt_sent = True
+            fut = self.translator.final_submit(he) if self.translator is not None else None
+            if fut is not None: self.pending_mt[c.id] = (c, he, fut, self.wall())
+        if c.settled and not c.sent_final and c.id not in self.pending_mt:
             c.sent_final = True; self.last_cards.pop(c.id, None)
             span = (c.start - append_live.FIRST_WORD - .3, c.last_end() + .3)
             if lt.has_words(he) and self.voiced_seconds(*span) < xl_worker.MIN_SPEECH_S:
