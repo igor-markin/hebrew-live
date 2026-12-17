@@ -21,7 +21,7 @@ class Stream:
 
     def __init__(self):
         self.t = 0.0; self.tokens = []; self.times = []
-        self.live = append_live.AppendLive(EchoMt(), lambda c: None, lambda: self.t, join=0.0)
+        self.live = append_live.AppendLive(EchoMt(), lambda c: None, lambda: self.t, join=append_live.SERVER_JOIN, hold=append_live.SERVER_HOLD)
 
     def say(self, text, gap=0.4):
         for w in text.split(' '):
@@ -31,8 +31,8 @@ class Stream:
             self.live.tick()
         return self
 
-    def pause(self):
-        self.t += 1.0
+    def pause(self, s=1.0):
+        self.t += s
         self.live.collect(list(self.tokens), list(self.times), 0.0, True, final=True, reason="silence", pause=True)
         self.live.stream_reset(); self.tokens = []; self.times = []
         self.live.tick()
@@ -41,6 +41,23 @@ class Stream:
     def cards(self):
         self.live.finish()
         return [c.hebrew_text() for c in sorted({c.id: c for c in self.live.recent}.values(), key=lambda c: c.id)]
+
+
+
+class LecturePauses(unittest.TestCase):
+    """17.12: a lecture pauses inside its sentences; the card goes on, unless the pause is long or the sentence ended."""
+    def test_short_pause_inside_a_sentence_goes_on(self):
+        cards = Stream().say("זאת אומרת היא").pause(1.0).say("סרקה את כל המגייסים.").cards()
+        self.assertEqual(cards, ["זאת אומרת היא סרקה את כל המגייסים."])
+
+    def test_long_pause_closes(self):
+        s = Stream().say("זאת אומרת היא").pause(3.0)
+        s.live.tick()
+        self.assertEqual((s.live.recent[0].closed, s.live.recent[0].reason), (True, "silence"))
+
+    def test_full_stop_then_pause_closes(self):
+        cards = Stream().say("אז זאת שיטת נטע.").pause(1.0).say("ממש לפני שלושה חודשים").cards()
+        self.assertEqual(cards, ["אז זאת שיטת נטע.", "ממש לפני שלושה חודשים"])
 
 
 class MenuCards(unittest.TestCase):
