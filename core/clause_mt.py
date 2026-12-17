@@ -48,19 +48,26 @@ class Translator:
         return self._bg.submit(self._final, text)
 
     def _final(self, text):
-        """MiLMMT's translation of `text`, with the dictionary's names as marks (9301, …) as for Bergamot: MiLMMT writes
-        «Макби» for מכבי and «Асата» for אסותא by itself (the call of 17.12). A mark lost or doubled: not used ("names"),
-        Bergamot's stays."""
+        """MiLMMT's translation of `text`. MiLMMT writes «Макби» for מכבי and «Асата» for אסותא by itself (the call of 17.12):
+        when a dictionary name (a term whose Russian is capitalized) is not in its text, it translates again with the terms
+        as marks (9301, …), as for Bergamot. Only then: a mark keeps a name undeclined («в Хайфа»), and common terms come out
+        in the nominative («о службе запись к врачу»). A mark lost, doubled or read as a year («в 9301 году»): not used
+        ("names"), Bergamot's stays."""
         import final_mt
         source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot
-        marked, terms = self.terms.mark(source) if self.terms else (source, [])
-        try: r = self.final.translate(marked)
+        try: r = self.final.translate(source)
         except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
         raw = ru = r["ru"]
         out = {"raw": raw, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
-        if terms:
-            out["terms"] = len(terms)
-            ru = self.terms.unmark(raw, terms)
+        marked, terms = self.terms.mark(source) if self.terms else (source, [])
+        lost = [n for n in terms if _is_name(n) and not _has_name(raw, n)]
+        if lost:
+            out["names_lost"] = lost
+            try: r = self.final.translate(marked)
+            except Exception as e: return dict(out, ru=None, why="error", err=str(e)[:200])
+            out["raw_marked"] = r["ru"]
+            out["ms"] = (out["ms"] or 0) + (r.get("wall_ms") or 0)
+            ru = None if _as_year(r["ru"], len(terms)) else self.terms.unmark(r["ru"], terms)
             if ru is None: return dict(out, ru=None, why="names")
         why = final_mt.usable(source, ru, number_guard.check(source, ru, "he", "ru"))
         return dict(out, ru=None if why else tt.russian(ru), why=why or None)
@@ -182,3 +189,20 @@ class ClauseMt:
         self.trace({"ev": "mt", "why": why, "close": close, "he": text, "forced": forced, "out": out, "stop": r.stop, "upto": upto,
                     "max_new": max_new, "final": final, "ms": round((time.time() - t0) * 1000, 1), "terms_lost": self.tr.terms_lost})
         return r
+
+
+def _is_name(ru):
+    """A dictionary term that is a name (Маккаби, Ришон-ле-Цион), not a common term (больничные)."""
+    return bool(ru) and ru[0].isupper()
+
+
+def _has_name(text, name):
+    """`name` in `text` in any case form: each word's stem (Хайф- for Хайфа, Хайфе)."""
+    low = (text or "").lower()
+    return all(w[:-1] in low if len(w) > 4 else w in low for w in name.lower().split())
+
+
+def _as_year(text, n):
+    """A mark the model took for a year: «в 9301 году»."""
+    from terms import mark_of
+    return any(re.search(mark_of(i) + r"\s+(?:год|г\.)", text or "") for i in range(n))

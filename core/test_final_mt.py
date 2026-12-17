@@ -41,17 +41,32 @@ class Submit(unittest.TestCase):
         r = self.tr("Нажмите 5.").final_submit("אנא הקישו 2.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "numbers"))
 
-    def test_names_kept(self):           # MiLMMT gets מכבי as a mark and keeps it: the dictionary's «Маккаби», not «Макби»
+    def names(self, *outs):             # the worker's answers in turn: without marks, then with them
         import terms
-        tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=Fake("Вы позвонили в 9301."))
-        r = tr.final_submit("הגעתם למכבי.").result(5)
-        self.assertEqual((r["ru"], r["why"], r["terms"]), ("Вы позвонили в Маккаби.", None, 1))
+        f = Fake(None); f.translate = lambda he, it=iter(outs): {"ru": next(it), "wall_ms": 1.0, "wait_ms": 0.0}
+        return clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=f)
 
-    def test_names_lost(self):           # the mark lost: MiLMMT's not used, Bergamot's stays
-        import terms
-        tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=Fake("Вы позвонили в Макби."))
-        r = tr.final_submit("הגעתם למכבי.").result(5)
+    def test_name_right(self):           # the name in any case form: MiLMMT's text as is, no second pass
+        r = self.names("Мы в Маккаби.").final_submit("אנחנו במכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"], r.get("names_lost")), ("Мы в Маккаби.", None, None))
+
+    def test_name_garbled(self):         # «Макби»: again with מכבי as a mark, the dictionary's «Маккаби»
+        r = self.names("Вы позвонили в Макби.", "Вы позвонили в 9301.").final_submit("הגעתם למכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"], r["names_lost"]), ("Вы позвонили в Маккаби.", None, ["Маккаби"]))
+
+    def test_name_mark_lost(self):       # the mark lost too: MiLMMT's not used, Bergamot's stays
+        r = self.names("Вы позвонили в Макби.", "Вы позвонили в Макби.").final_submit("הגעתם למכבי.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "names"))
+
+    def test_name_as_year(self):         # «в 9301 году»: the mark read as a year
+        r = self.names("Я из Макби.", "Я родился в 9301 году.").final_submit("נולדתי במכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"]), (None, "names"))
+
+    def test_has_name(self):
+        self.assertTrue(clause_mt._has_name("Я родилась в Хайфе", "Хайфа"))
+        self.assertTrue(clause_mt._has_name("из «Маккаби Фарм»", "Маккаби Фарм"))
+        self.assertFalse(clause_mt._has_name("В Рашон-ле-Ционе", "Ришон-ле-Цион"))
+        self.assertFalse(clause_mt._has_name("центр «Макби»", "Маккаби"))
 
     def test_off(self):
         self.assertIsNone(clause_mt.Translator(lambda t, s, d: list(t), None, "fake").final_submit("שלום"))

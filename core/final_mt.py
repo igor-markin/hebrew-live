@@ -11,6 +11,7 @@ How:
   17.12). Until it answers the card shows Bergamot's text; its `final` event goes out with MiLMMT's text, or with
   Bergamot's after `phrases.FINAL_MT_WAIT` (3 s). The drafts on the screen stay Bergamot, 0.05 s;
 - the Hebrew goes as said, without the dictionary's term marks (MiLMMT copies them into the text: «на номер компания»);
+  only when a dictionary name comes out garbled («Макби») it goes again with marks (clause_mt.Translator._final);
   numbers and menus said in words are digits first (translator_text.hebrew), as for Bergamot;
 - MiLMMT's text is taken only when its figures agree with the Hebrew (number_guard: it dropped or changed a number in 2
   of 31 phrases with numbers), it has no Hebrew, and its length is sane; otherwise Bergamot translates as before;
