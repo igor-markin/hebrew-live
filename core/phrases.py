@@ -9,6 +9,8 @@ import bisect, os, time
 
 import numpy as np
 
+import regex as re
+import translator_text as tt
 import append_live, clause_mt, final_asr, foreign, live_text as lt, menu_words, voice_pitch, weekday_guard, xl_worker
 
 RATE = 16000
@@ -169,6 +171,9 @@ class Phrases:
         """The phrase's Russian with what was said in Russian or English (foreign.py), and those pieces."""
         f = self.foreign
         if f is None or c.lang != "he" or not f.suspect(he): return ru, []
+        # a menu's «אנא הקישו שמונה» is Hebrew, whatever Whisper hears in it (17.12 17:27: «Analk is us money»)
+        if append_live.PRESS_HE.search(he) and re.search(r"\d|כוכבית|סולמית", tt.hebrew(he)) and f.lexicon.hebrew(he) >= foreign.MENU_HEBREW:
+            return ru, []
         a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3); b = c.last_end() + .3
         audio = self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
         if len(audio) < RATE // 2: return ru, []
