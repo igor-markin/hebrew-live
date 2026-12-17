@@ -18,7 +18,7 @@ Whisper runs in its own process on its own Python with MLX (`TIRGUM_FINAL_PY`, s
 session's phrases go through one queue (`FinalAsr.hear` holds a lock), so the GPU does one phrase at a time.
 
 As a worker (FinalAsr starts it):  python final_asr.py --worker MODEL_DIR
-  stdin : 4-byte little-endian length + JSON {"id":..., "n": samples, "draft": "..."} + n float32 samples (16 kHz)
+  stdin : 4-byte little-endian length + JSON {"id":..., "n": samples, "draft": "...", "prompt": "..."} + n float32 samples (16 kHz)
   stdout: {"t":"ready", "load_s":...} then one JSON line per request: {"id":..., "text":..., "ms":..., ...} or {"id":..., "err":...}
 """
 import json, os, re, select, struct, subprocess, sys, threading, time, unicodedata
@@ -32,6 +32,14 @@ DEFAULT_PY = os.path.join(HERE, "mlx-venv", "bin", "python")
 DEFAULT_MODEL = os.path.join(HERE, "models", "whisper-turbo-mlx")
 TOLERANCE = .05                     # s: a Whisper word may start this long after the zipformer's last word and still count
 TIMEOUT_S = 15.0                    # one phrase; past this the worker is taken for stuck, stopped, and the pass is off
+# The decoder's prompt on calls (Whisper's previous-text slot): «a phone call with a service centre. Please press the
+# number.» Measured 17.12 with this engine on 169 call phrases (150 IVR, 19 live speech; the max_cer check applied): IVR WER
+# 17.0 % instead of 23.8 %, a menu's «press N» right in 91 % of the phrases instead of 43 %, live speech 10.2 % instead
+# of 9.5 %, 0.40 s a phrase instead of 0.42 s (median); Common Voice at 8 kHz (mlx_whisper.transcribe, same model) WER
+# 12.1 % instead of 11.9 %. Not in meetings: on the meetup of 14.12 (1189 cards of the talk, against large-v3's text)
+# WER 46.6 % instead of 45.4 %, the first words of a card dropped, and the prompt itself written out in 26 cards.
+# TIRGUM_FINAL_PROMPT sets another call prompt, "" none.
+DEFAULT_PROMPT = "שיחת טלפון עם מוקד שירות. אנא הקישו את המספר."
 
 
 # ------------------------------------------------------------------ the checks (plain Python, the server's side)
@@ -113,13 +121,15 @@ def trim(words, own_start, own_end, prev_tail="", next_head="", draft=""):
 
 # ------------------------------------------------------------------ the client (the server's Python)
 class FinalAsr:
-    """The worker process and its queue. `hear(audio, draft)` -> {"text", "ms", ...}; raises when the worker is gone."""
+    """The worker process and its queue. `hear(audio, draft, call)` -> {"text", "ms", ...}; raises when the worker is
+    gone. A call's phrase is decoded after `prompt`, a meeting's after none."""
 
     def __init__(self, python=None, model=None, min_speech=None, max_cer=None, log=print):
         self.python = python or os.environ.get("TIRGUM_FINAL_PY") or DEFAULT_PY
         self.model = model or os.environ.get("TIRGUM_FINAL_MODEL") or DEFAULT_MODEL
         self.min_speech = float(os.environ.get("TIRGUM_FINAL_MIN_SPEECH", "0.5")) if min_speech is None else min_speech
         self.max_cer = float(os.environ.get("TIRGUM_FINAL_MAX_CER", "0.5")) if max_cer is None else max_cer
+        self.prompt = os.environ.get("TIRGUM_FINAL_PROMPT", DEFAULT_PROMPT).strip()
         self.log = log; self.lock = threading.Lock(); self.n = 0; self.dead = ""
         if not os.path.isfile(self.python): raise RuntimeError(f"no MLX Python at {self.python} (TIRGUM_FINAL_PY)")
         err = open(os.path.join(HERE, "final_asr.log"), "a")
@@ -140,14 +150,15 @@ class FinalAsr:
             buf += ch
         return buf.decode()
 
-    def hear(self, audio, draft=""):
+    def hear(self, audio, draft="", call=True):
         asked = time.time()
         with self.lock:
             wait_ms = round((time.time() - asked) * 1000, 1)
             if self.dead: raise RuntimeError(self.dead)
             self.n += 1
             x = np.ascontiguousarray(audio, np.float32)
-            head = json.dumps({"id": self.n, "n": len(x), "draft": draft or ""}, ensure_ascii=False).encode()
+            head = json.dumps({"id": self.n, "n": len(x), "draft": draft or "", "prompt": self.prompt if call else ""},
+                              ensure_ascii=False).encode()
             t0 = time.time()
             try:
                 self.p.stdin.write(struct.pack("<I", len(head)) + head + x.tobytes()); self.p.stdin.flush()
@@ -191,17 +202,24 @@ def _engine(model_dir):
     W.MultiHeadAttention.qkv_attention = qkv
 
     model = load_models.load_model(model_dir, dtype=mx.float16)
-    task = DecodingTask(model, DecodingOptions(language="he", task="transcribe", temperature=0.0, fp16=True, without_timestamps=False))
-    tok = task.tokenizer; eot = tok.eot; init = list(task.initial_tokens); sb = task.sample_begin
+    tasks = {}
+
+    def task_for(prompt):           # the prompt moves the first sampled token: its own initial tokens and logit filters
+        if prompt not in tasks:
+            tasks[prompt] = DecodingTask(model, DecodingOptions(language="he", task="transcribe", temperature=0.0, fp16=True,
+                                                                without_timestamps=False, prompt=prompt or None))
+        return tasks[prompt]
+    task = task_for(""); tok = task.tokenizer; eot = tok.eot
     max_tokens = model.dims.n_text_ctx // 2
 
-    def next_token(prefix, row):
+    def next_token(task, prefix, row):
         t = mx.array([prefix])
         for f in task.logit_filters: row = f.apply(row, t)
         return int(mx.argmax(row, axis=-1).item())
 
-    def run(audio, draft="", ngram=2, max_prop=16):
+    def run(audio, draft="", prompt="", ngram=2, max_prop=16):
         t0 = time.perf_counter()
+        task = task_for(prompt.strip()); init = list(task.initial_tokens); sb = task.sample_begin
         x = np.zeros(N_SAMPLES, np.float32); x[:min(len(audio), N_SAMPLES)] = audio[:N_SAMPLES]   # the 30 s window, as trained
         mel = log_mel_spectrogram(x, n_mels=model.dims.n_mels)[:N_FRAMES]
         mx.eval(mel); tm = time.perf_counter()
@@ -214,7 +232,7 @@ def _engine(model_dir):
             logits = logits.astype(mx.float32)[0]
             keep = len(toks) - n_prop; k = 0; nxt = eot
             for j in range(len(inp) - 1 - n_prop, len(inp)):     # row j predicts the token after toks[:keep + k]
-                g = next_token(toks[:keep + k], logits[j:j + 1])
+                g = next_token(task, toks[:keep + k], logits[j:j + 1])
                 if k < n_prop and g == toks[keep + k]: k += 1; continue
                 nxt = g; break
             acc += k; prop += n_prop
@@ -258,7 +276,7 @@ def worker(model_dir):
         if len(h) < 4: return
         head = json.loads(inp.read(struct.unpack("<I", h)[0]))
         x = np.frombuffer(inp.read(head["n"] * 4), np.float32)
-        try: r = {"id": head["id"], **run(x, head.get("draft", ""))}
+        try: r = {"id": head["id"], **run(x, head.get("draft", ""), head.get("prompt", ""))}
         except Exception as e: r = {"id": head["id"], "err": f"{type(e).__name__}: {e}"[:300]}
         out.write((json.dumps(r, ensure_ascii=False) + "\n").encode()); out.flush()
 

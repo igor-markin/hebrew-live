@@ -236,7 +236,7 @@ class Phrases:
         log = dict(t="final_asr", card=c.id, he_zipformer=he, voiced_s=round(voiced, 2), audio_s=[round(a, 2), round(b, 2)])
         if voiced < f.min_speech or len(audio) < RATE // 4:
             self.note(**log, used=False, rejected="short"); return
-        try: r = f.hear(audio, he)
+        try: r = f.hear(audio, he, call=self.mode == "call")
         except Exception as e:
             self.note(**log, used=False, rejected="error", err=str(e)[:200]); return
         heard = r["text"]
