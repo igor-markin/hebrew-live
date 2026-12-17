@@ -49,7 +49,7 @@ class Translator:
 
     def _final(self, text):
         """MiLMMT's translation of `text`. MiLMMT writes «Макби» for מכבי and «Асата» for אסותא by itself (the call of 17.12):
-        when a dictionary name (a term whose Russian is capitalized) is not in its text, it translates again with the terms
+        when a name of the dictionary (a capitalized word of a term's Russian, shared index places included) is not in its text, it translates again with the terms
         as marks (9301, …), as for Bergamot. Only then: a mark keeps a name undeclined («в Хайфа»), and common terms come out
         in the nominative («о службе запись к врачу»). A mark lost, doubled or read as a year («в 9301 году»): not used
         ("names"), Bergamot's stays."""
@@ -60,7 +60,7 @@ class Translator:
         raw = ru = r["ru"]
         out = {"raw": raw, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
         marked, terms = self.terms.mark(source) if self.terms else (source, [])
-        lost = [n for n in terms if _is_name(n) and not _has_name(raw, n)]
+        lost = [n for t in terms for n in _names(self.terms._resolve(t, "")) if not _has_name(raw, n) and _garbled(raw, n)]
         if lost:
             out["names_lost"] = lost
             try: r = self.final.translate(marked)
@@ -191,15 +191,24 @@ class ClauseMt:
         return r
 
 
-def _is_name(ru):
-    """A dictionary term that is a name (Маккаби, Ришон-ле-Цион), not a common term (больничные)."""
-    return bool(ru) and ru[0].isupper()
+def _names(ru):
+    """The names in a term's Russian: its capitalized words (Маккаби in «круглосуточная горячая линия Маккаби»; Ассута)."""
+    return [w for w in re.split(r"[\s«»\"„“”()]+", ru or "") if w[:1].isupper()]
 
 
 def _has_name(text, name):
     """`name` in `text` in any case form: each word's stem (Хайф- for Хайфа, Хайфе)."""
     low = (text or "").lower()
     return all(w[:-1] in low if len(w) > 4 else w in low for w in name.lower().split())
+
+
+def _garbled(text, name):
+    """`name` misspelt in `text` («Макби» for Маккаби, «Асата» for Ассута, «Рашон» for Ришон), not translated by its
+    meaning («по страхованию» for Битуах Леуми): only then is a second pass worth it."""
+    import difflib
+    stem = name.lower()[:-1] if len(name) > 4 else name.lower()
+    return any(difflib.SequenceMatcher(None, w[:len(stem) + 1], stem).ratio() >= .6
+               for w in re.findall(r"[\p{L}-]+", (text or "").lower()) if w[:1] == stem[:1])
 
 
 def _as_year(text, n):
