@@ -48,13 +48,22 @@ class Translator:
         return self._bg.submit(self._final, text)
 
     def _final(self, text):
+        """MiLMMT's translation of `text`, with the dictionary's names as marks (9301, …) as for Bergamot: MiLMMT writes
+        «Макби» for מכבי and «Асата» for אסותא by itself (the call of 17.12). A mark lost or doubled: not used ("names"),
+        Bergamot's stays."""
         import final_mt
-        source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot; no term marks
-        try: r = self.final.translate(source)
+        source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot
+        marked, terms = self.terms.mark(source) if self.terms else (source, [])
+        try: r = self.final.translate(marked)
         except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
-        ru = r["ru"]
+        raw = ru = r["ru"]
+        out = {"raw": raw, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
+        if terms:
+            out["terms"] = len(terms)
+            ru = self.terms.unmark(raw, terms)
+            if ru is None: return dict(out, ru=None, why="names")
         why = final_mt.usable(source, ru, number_guard.check(source, ru, "he", "ru"))
-        return {"ru": None if why else tt.russian(ru), "why": why or None, "raw": ru, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
+        return dict(out, ru=None if why else tt.russian(ru), why=why or None)
 
     def translate_text(self, text, src="he", dst="ru"):
         if src == dst: return text

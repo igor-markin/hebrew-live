@@ -41,6 +41,18 @@ class Submit(unittest.TestCase):
         r = self.tr("Нажмите 5.").final_submit("אנא הקישו 2.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "numbers"))
 
+    def test_names_kept(self):           # MiLMMT gets מכבי as a mark and keeps it: the dictionary's «Маккаби», not «Макби»
+        import terms
+        tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=Fake("Вы позвонили в 9301."))
+        r = tr.final_submit("הגעתם למכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"], r["terms"]), ("Вы позвонили в Маккаби.", None, 1))
+
+    def test_names_lost(self):           # the mark lost: MiLMMT's not used, Bergamot's stays
+        import terms
+        tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=Fake("Вы позвонили в Макби."))
+        r = tr.final_submit("הגעתם למכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"]), (None, "names"))
+
     def test_off(self):
         self.assertIsNone(clause_mt.Translator(lambda t, s, d: list(t), None, "fake").final_submit("שלום"))
 
