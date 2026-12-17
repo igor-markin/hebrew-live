@@ -178,7 +178,8 @@ class Phrases:
         # far (17.12): the real other-language phrases scored 0.5 or less with 3+ words («English Press 4», the Russian
         # menu); the false ones 0.6 or more, or one word («רגע,» → «I got you», «ניב יצחקי, בבקשה» → «Nibitzaki me la
         # casa», «ניר?» → «What about near?»)
-        if f.lexicon.hebrew(he) >= foreign.MENU_HEBREW or len(he.split()) < 2: return ru, []
+        # (18:51: «בתוך לינקדאין», 0.5 and two words, → «Да, верх, связанный с.»: fewer than three words stay Hebrew too)
+        if f.lexicon.hebrew(he) >= foreign.MENU_HEBREW or len(he.split()) < 3: return ru, []
         a = max(self.buf_start, c.start - append_live.FIRST_WORD - .3); b = c.last_end() + .3
         audio = self.buf[int((a - self.buf_start) * RATE):int((b - self.buf_start) * RATE)]
         if len(audio) < RATE // 2: return ru, []
