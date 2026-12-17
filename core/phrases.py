@@ -60,11 +60,10 @@ class Phrases:
         self.doubt = None                                             # a different gender heard once by the voice, not yet taken
         self.mt = clause_mt.ClauseMt(translator, trace=lambda d: self._trace(d.get("ev", "mt"), d),
                                      genders=self._genders, on_speaker=self._speaker)
-        # join 0: a pause closes the card at once. The phone holds a card open for a word within 0.5 s of its last one
-        # (PAUSE_JOIN) for up to 3 s; after a pause of 0.8 s such a word cannot come, and in the replays of 16.12 (6
-        # recordings, 78 cards) a held card never went on: holding only delayed 16 finals by 3 s.
+        # a pause holds a card without its full stop for the sentence's next word (append_live.SERVER_JOIN, 17.12: the
+        # phrases of a lecture came out torn at every pause of 0.8 s; join 0 had closed them at once)
         self.live = append_live.AppendLive(self.mt, self._on_card, self.audio_now, trace=self._trace, on_partial=self._on_partial,
-                                           join=0.0)
+                                           join=append_live.SERVER_JOIN, hold=append_live.SERVER_HOLD)
         if foreign is not None: self.live.not_menu = foreign.not_menu
         self.last_partial = None; self.last_cards = {}
         self.pending_mt = {}                                          # card id -> (card, Hebrew, MiLMMT's Future, when sent)

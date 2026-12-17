@@ -27,6 +27,11 @@ import live_text as lt, menu_words, number_guard, weekday_guard
 
 PAUSE_JOIN = .5      # a word within this many seconds of the card's last word goes on in the same card
 HOLD_LAG = 2.5       # how long after that a held card waits for such a word
+# The server (phrases.py, 17.12): a lecture pauses 0.8-2 s inside its sentences (the event of 18:32: 157 cards cut by a
+# pause mid-sentence, the pause's median 1.5 s). A card without its full stop goes on with a word ending within
+# SERVER_JOIN of its last word, and waits SERVER_JOIN + SERVER_HOLD for it at most.
+SERVER_JOIN = 2.0
+SERVER_HOLD = 0.5
 CONTEXT = 2
 SAFETY = .3          # seconds kept in reserve before the deadline
 QUIET = 1.0          # seconds without a newer word after which the last word may be translated
@@ -99,8 +104,8 @@ class AppendLive:
     """`mt`: a clause_mt.ClauseMt; `on_card(card)` is called whenever a card changes, `on_partial(text)` with the word
     the recognizer is still writing, `trace(event, fields)` for the session log. `now()`: the audio clock."""
 
-    def __init__(self, mt, on_card, now, trace=None, on_partial=None, join=PAUSE_JOIN):
-        self.mt, self.on_card, self.now, self.join = mt, on_card, now, join
+    def __init__(self, mt, on_card, now, trace=None, on_partial=None, join=PAUSE_JOIN, hold=HOLD_LAG):
+        self.mt, self.on_card, self.now, self.join, self.hold = mt, on_card, now, join, hold
         self.trace = trace or (lambda ev, d: None)
         self.on_partial = on_partial or (lambda t: None)
         self.cards = []; self.recent = collections.deque(maxlen=RECENT); self.pairs = []
@@ -254,7 +259,7 @@ class AppendLive:
         c = self.card
         if c is not None and c.awaits and not c.closing and c.words and self.now() - c.words[-1].end >= AWAIT:
             c.awaits = None; self._release(c, "sentence")
-        if c is not None and c.held and not c.closing and c.words and self.now() - c.words[-1].end >= self.join + HOLD_LAG:
+        if c is not None and c.held and not c.closing and c.words and self.now() - c.words[-1].end >= self.join + self.hold:
             self._release(c, "silence")
 
     def _estimate(self, n):
