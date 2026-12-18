@@ -52,6 +52,7 @@ class Phrases:
         self.mode = mode
         self.stream = rec.create_stream(); self.stream_start = 0.0
         self.pz = xl_worker.Pause(); self.pz_floor_set = False
+        self.pause = PAUSE_S                                          # the sound lab may change it for this session
         self.samples = 0; self.arrivals = []; self.arrival_t = []     # audio seconds at each chunk's end -> when it came
         self.voiced = []                                              # each chunk loud enough to be speech (xl_worker.Pause)
         self.clock = None
@@ -112,6 +113,13 @@ class Phrases:
         self.note(t="other_gender", other=g, was=was, why=why, **({"hz": round(hz)} if hz else {}))
         self.emit({"t": "gender", "other": g, "auto": True, "why": why})
 
+    def set_timing(self, pause=None, join=None):
+        """The sound lab: the pause that ends a phrase and the gap a card waits for its next word, for this session only."""
+        if pause is not None: self.pause = min(3.0, max(0.2, float(pause)))
+        if join is not None: self.live.join = min(4.0, max(0.0, float(join)))
+        self.note(t="timing", pause=self.pause, join=self.live.join)
+        return self.pause, self.live.join
+
     def set_other(self, g, why="client"):
         """The other side's gender from the client (the 👩/👨 button): "m" or "f" pins it for the next translations (the
         Hebrew guess sets it only while it is None), None goes back to the guess. Cards already translated stay as they are."""
@@ -141,7 +149,7 @@ class Phrases:
             while rec.is_ready(self.stream): rec.decode_stream(self.stream); decoded = True
             r = rec.get_result_all(self.stream)
             endpoint = rec.is_endpoint(self.stream)
-        if self.pz.spoke and self.pz.sil >= PAUSE_S and not endpoint:
+        if self.pz.spoke and self.pz.sil >= self.pause and not endpoint:
             # a pause: the 1.28 s chunk the model still holds is decoded now, and the stream ends here
             with self.asr_lock:
                 self.stream.accept_waveform(RATE, np.zeros(int(1.3 * RATE), np.float32))
@@ -348,6 +356,7 @@ class Phrases:
             self.last_cards[c.id] = state
             ev = {"t": "card", "id": c.id, "he": he, "ru": ru, "closed": c.closed, "final": c.settled,
                   "reason": c.reason, "state": c.final_state}
+            if c.closed: ev["lag"] = round(self.wall() - self.wall_at(c.last_end()), 2)   # since its last word reached the Mac
             if getattr(c, "heard", None): ev["asr"] = "whisper"
             self.emit(ev)
         if c.settled and not c.sent_final and not hasattr(c, "mt_sent") and c.lang == "he" and lt.has_words(he):
@@ -365,6 +374,6 @@ class Phrases:
                 ev = {"t": "final", "id": c.id, "he": he, "ru": ru, "t_voice_end": self.wall_at(c.last_end()), "t_ru": self.wall(),
                       "reason": c.reason, "state": c.final_state, "audio_s": [round(c.start - append_live.FIRST_WORD, 2), round(c.last_end(), 2)]}
                 if lines: ev["foreign"] = lines
-                if getattr(c, "heard", None): ev["asr"] = "whisper"
+                if getattr(c, "heard", None): ev["asr"] = "whisper"; ev["he_draft"] = c.hebrew_text()   # zipformer's, for the sound lab
                 self.note(**ev); self.emit(ev)
         self._send_partial()
