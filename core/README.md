@@ -69,7 +69,7 @@ session's `.jsonl` (`"t":"other_gender"`). Clients that send nothing work as bef
 Translator: Bergamot (Mozilla tiny he→en + en→ru), about 15 ms a phrase (median, one thread) and 60 MB of memory,
 against about 400 ms and 1.4 GB for NLLB 1.3B; `TIRGUM_MT=nllb` switches back. Measured on replays of real calls; a
 4B LLM (MiLMMT, MLX) translated clean sentences best but took about 500 ms and 2.2 GB and invents text on noisy
-recognition, so it is not used.
+recognition, so it does not write the drafts; a translation model gives the settled phrases their final text (below).
 
 Private data, never committed, loaded from local paths:
 
@@ -136,22 +136,25 @@ For the server started at login (launchd), put the variables into `core/server.e
 for example `TIRGUM_FINAL_ASR=whisper`. `run-server.sh` reads that file. Then restart the server with
 `launchctl kickstart -k gui/$(id -u)/com.markin.tirgum-core`.
 
-### MiLMMT: the final translation
+### Hy-MT3: the final translation
 
-With `TIRGUM_FINAL_MT=milmmt` every settled phrase is translated again by MiLMMT-46 4B (`final_mt.py`) in the
-background, and its text replaces Bergamot's when its numbers agree with the Hebrew and the usual checks pass; the
-drafts stay Bergamot. It runs in its own Python (`core/mt-venv`, `requirements-mt.txt`) with the model in
-`core/models/milmmt-4b` (`translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX`, Gemma license):
+With `TIRGUM_FINAL_MT=hymt` every settled phrase is translated again by Hy-MT3 1.8B (Tencent, 6-bit MLX, `final_mt.py`)
+in the background, with the dictionary's terms said in the phrase as reference translations, and its text replaces
+Bergamot's when its numbers agree with the Hebrew and the usual checks pass; the drafts stay Bergamot. It replaced
+MiLMMT-46 4B on 18.12: chrF 66.5 against 64.3 on the eval set, about the same meaning, all numbers right, 1.6 GB against
+about 3 GB. `milmmt`, the earlier value, also turns it on. It runs in its own Python (`core/mt-venv`,
+`requirements-mt.txt`) with the model in `core/models/hy-mt3-1.8b-6bit` (`translate-studio/Hunyuan-MT3-1.8B-6bit-MLX`,
+Apache-2.0):
 
     uv venv -p 3.12 mt-venv && VIRTUAL_ENV=$PWD/mt-venv uv pip install -r requirements-mt.txt
-    hf download translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX --local-dir models/milmmt-4b
+    hf download translate-studio/Hunyuan-MT3-1.8B-6bit-MLX --revision a01dd0c0bf2478e3cdb7b5edc7936648f529209e --local-dir models/hy-mt3-1.8b-6bit
 
 | Variable | Default | What |
 |---|---|---|
-| `TIRGUM_FINAL_MT` | off | `milmmt` turns the final translation on |
+| `TIRGUM_FINAL_MT` | off | `hymt` turns the final translation on |
 | `TIRGUM_FINAL_MT_PY` | `core/mt-venv/bin/python` | the Python with mlx-lm |
-| `TIRGUM_FINAL_MT_MODEL` | `core/models/milmmt-4b` | the model folder (or a Hugging Face repo id) |
-| `TIRGUM_FINAL_MT_MIN_FREE_MB` | `5000` | below this much free memory at start MiLMMT is not loaded |
+| `TIRGUM_FINAL_MT_MODEL` | `core/models/hy-mt3-1.8b-6bit` | the model folder (or a Hugging Face repo id) |
+| `TIRGUM_FINAL_MT_MIN_FREE_MB` | `3000` | below this much free memory at start Hy-MT3 is not loaded |
 
 `/health` says `final_mt`; the session log has a `final_mt` line for every phrase (taken, or why not).
 
@@ -168,7 +171,7 @@ Whisper's text and how long it took.
 for a phone screen too:
 
 - **Состояние**: four tiles first (calls now, free memory, recognition, translation; a sign and a word with each), then up since, the git commit (and whether the code on disk is newer), live calls (device, mode, how long,
-  the other side's gender), free memory, the models (recognizer, translator, Whisper and MiLMMT on/off and why, the language
+  the other side's gender), free memory, the models (recognizer, translator, Whisper and Hy-MT3 on/off and why, the language
   check; a warning when the free memory is below what a restart needs to load them), the dictionary's size, the last 50 lines of the log with errors marked. It refreshes every 3 s.
 - **Управление**: pause new calls (they get `busy` with a message; live calls go on; a restart opens again), restart
   (live calls are closed after a confirm, their recordings finished; the process exits and launchd starts it again in
@@ -180,8 +183,8 @@ for a phone screen too:
   and memory limits), with their defaults and the values running now. Saving validates them and writes
   `core/server.env`, keeping its other lines; «Применить и перезапустить» saves and restarts.
 - **Звонки**: the recordings (time, device, length, phrases, Whisper taken), one call's phrases in Hebrew and Russian
-  with the zipformer's and Whisper's texts and why Whisper's was not taken, Bergamot's and MiLMMT's
-  translations and why MiLMMT's was not taken, the gender changes, the audio (seek to a
+  with the zipformer's and Whisper's texts and why Whisper's was not taken, Bergamot's and the final
+  translations and why the final one was not taken, the gender changes, the audio (seek to a
   phrase), and delete (WAV and JSONL, after a confirm; not a call still going).
 
 Access: every `/admin` request needs a `Tailscale-User-Login` from the allowlist, also with `--dev`. Changes are POST

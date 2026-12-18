@@ -67,7 +67,7 @@ class Phrases:
                                            join=append_live.SERVER_JOIN, hold=append_live.SERVER_HOLD)
         if foreign is not None: self.live.not_menu = foreign.not_menu
         self.last_partial = None; self.last_cards = {}
-        self.pending_mt = {}                                          # card id -> (card, Hebrew, MiLMMT's Future, when sent)
+        self.pending_mt = {}                                          # card id -> (card, Hebrew, the final translation's Future, when sent)
 
     # ---- clocks ----
     def audio_now(self):
@@ -302,10 +302,10 @@ class Phrases:
         if not lt.says_something(out) or lt.has_hebrew(out): return ""
         return out
 
-    # ---- MiLMMT's final translation (final_mt.py), in the background ----
+    # ---- the final translation (final_mt.py, Hy-MT3), in the background ----
     def _poll_mt(self, wait=False):
-        """Settled cards whose MiLMMT translation came (or is late): the better text replaces Bergamot's, then the card's
-        `final` goes out. The session never waits for MiLMMT (it took 0.57 s a phrase, 0.89 s p90, and held the audio up
+        """Settled cards whose final translation came (or is late): the better text replaces Bergamot's, then the card's
+        `final` goes out. The session never waits for it (MiLMMT before it took 0.57 s a phrase, 0.89 s p90, and held the audio up
         to 3 s when it ran in line, 17.12); after FINAL_MT_WAIT the card keeps Bergamot's text."""
         for cid, (c, he, fut, t0) in list(self.pending_mt.items()):
             late = self.wall() - t0
@@ -331,13 +331,13 @@ class Phrases:
             if old and not lt.SENTENCE.search(old) and new.endswith('.') and not lt.SENTENCE.search(he.rstrip()):
                 new = new[:-1]                       # a phrase cut at a pause: no full stop of its own, as Bergamot's
             if not lt.says_something(new) or lt.has_hebrew(new): why = "empty"
-            # a phrase of one or two words: Bergamot's «Подожди, подожди» is no longer than MiLMMT's «Подождите,» (17.12 18:32)
+            # a phrase of one or two words: Bergamot's «Подожди, подожди» is no longer than MiLMMT's «Подождите,» (17.12 18:32, the final translator then)
             elif old and len(he.split()) >= 3 and len(new.split()) < .6 * len(old.split()): why = "short"
             elif not set(append_live.AppendLive._mismatches(he, new)) <= set(append_live.AppendLive._mismatches(he, old)): why = "mismatch"
             elif lt.same_text(new, old): why = "same"
         used = bool(new) and not why
         if used: c.refined = new
-        self.note(**log, ru_milmmt=new or None, used=used, why=why)
+        self.note(**log, ru_final=new or None, used=used, why=why)
 
     def _on_card(self, c):
         if c.closed and c.id not in self.card_ends:

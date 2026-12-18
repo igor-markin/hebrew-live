@@ -42,38 +42,31 @@ class Translator:
         self._bg = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="final-mt") if final else None
 
     def final_submit(self, text):
-        """MiLMMT's translation of a settled Hebrew phrase, off the session's thread: a Future of
+        """The final translation (final_mt, Hy-MT3) of a settled Hebrew phrase, off the session's thread: a Future of
         {"ru": the text (translator_text.russian applied) or None, "why": why not taken, "ms", "wait_ms"}; None when off."""
         if self.final is None or self.final.dead: return None
         return self._bg.submit(self._final, text)
 
     def _final(self, text):
-        """MiLMMT's translation of `text`. MiLMMT writes «Макби» for מכבי and «Асата» for אסותא by itself (the call of 17.12):
-        when a name of the dictionary (a capitalized word of a term's Russian, shared index places included) is not in its text, it translates again with the terms
-        as marks (9301, …), as for Bergamot. Only then: a mark keeps a name undeclined («в Хайфа»), and common terms come out
-        in the nominative («о службе запись к врачу»). A mark lost, doubled or read as a year («в 9301 году»): not used
-        ("names"), Bergamot's stays."""
+        """The final translation of `text`, with the dictionary's terms said in it as reference translations
+        (Terms.pairs: «מכבי translates to Маккаби»). A dictionary name still not in its text (a capitalized word of a term's
+        Russian, shared index places included) is respelt when only its spelling is off («Макбей» → «Маккаби»); when it
+        cannot be, the text is not used ("names") and Bergamot's stays."""
         import final_mt
         source = tt.hebrew(text)                 # numbers and menus said in words as digits, as for Bergamot
-        try: r = self.final.translate(source)
+        pairs = self.terms.pairs(source) if self.terms else []
+        try: r = self.final.translate(source, pairs)
         except Exception as e: return {"ru": None, "why": "error", "err": str(e)[:200]}
         raw = ru = r["ru"]
         out = {"raw": raw, "ms": r.get("wall_ms"), "wait_ms": r.get("wait_ms")}
-        marked, terms = self.terms.mark(source) if self.terms else (source, [])
-        lost = [n for t in terms for n in _names(self.terms._resolve(t, "")) if not _has_name(raw, n) and _garbled(raw, n)]
+        if pairs: out["terms"] = len(pairs)
+        _, marks = self.terms.mark(source) if self.terms else (source, [])
+        lost = [n for t in marks for n in _names(self.terms._resolve(t, "")) if not _has_name(raw, n) and _garbled(raw, n)]
         if lost:
             out["names_lost"] = lost
             fixed = _respell(raw, lost)
-            if fixed is not None:            # only the misspelt word changes, the rest of MiLMMT's text stays (17.12 17:27:
-                out["respelt"] = True        # the second pass said «Приветствую тебя и приветствую на … Маккаби»)
-                ru = fixed; lost = []
-        if lost:
-            try: r = self.final.translate(marked)
-            except Exception as e: return dict(out, ru=None, why="error", err=str(e)[:200])
-            out["raw_marked"] = r["ru"]
-            out["ms"] = (out["ms"] or 0) + (r.get("wall_ms") or 0)
-            ru = None if _as_year(r["ru"], len(terms)) else self.terms.unmark(r["ru"], terms)
-            if ru is None: return dict(out, ru=None, why="names")
+            if fixed is None: return dict(out, ru=None, why="names")
+            out["respelt"] = True; ru = fixed
         why = final_mt.usable(source, ru, number_guard.check(source, ru, "he", "ru"))
         return dict(out, ru=None if why else tt.russian(ru), why=why or None)
 
@@ -154,7 +147,7 @@ class ClauseMt:
         return self._gendered(text, forced, r, why)
 
     def polish(self, text, words):
-        """A whole phrase's translation from elsewhere (MiLMMT) through the same greeting and gender rules as `generate`."""
+        """A whole phrase's translation from elsewhere (final_mt) through the same greeting and gender rules as `generate`."""
         r = Result(words, "end")
         greeted = lt.greeting_words(text, r.words)
         if greeted is not r.words: r = Result(greeted, "end")
@@ -248,9 +241,3 @@ def _with_ending(name, heard):
             if name[-1] == "ь": return name[:-1] + end
             return name + end
     return name
-
-
-def _as_year(text, n):
-    """A mark the model took for a year: «в 9301 году»."""
-    from terms import mark_of
-    return any(re.search(mark_of(i) + r"\s+(?:год|г\.)", text or "") for i in range(n))
