@@ -151,12 +151,22 @@ Apache-2.0):
 
 | Variable | Default | What |
 |---|---|---|
-| `TIRGUM_FINAL_MT` | off | `hymt` turns the final translation on |
-| `TIRGUM_FINAL_MT_PY` | `core/mt-venv/bin/python` | the Python with mlx-lm |
-| `TIRGUM_FINAL_MT_MODEL` | `core/models/hy-mt3-1.8b-6bit` | the model folder (or a Hugging Face repo id) |
-| `TIRGUM_FINAL_MT_MIN_FREE_MB` | `3000` | below this much free memory at start Hy-MT3 is not loaded |
+| `TIRGUM_FINAL_MT` | off | `hymt` turns the final translation on with Hy-MT3, `gemma` with Gemma 4 E4B on LiteRT |
+| `TIRGUM_FINAL_MT_PY` | `core/mt-venv/bin/python` (`gemma`: `core/litert-venv/bin/python`) | the Python with mlx-lm (litert-lm) |
+| `TIRGUM_FINAL_MT_MODEL` | `core/models/hy-mt3-1.8b-6bit` (`gemma`: `core/models/gemma-4-E4B-it.litertlm`) | the model folder or file (or a Hugging Face repo id) |
+| `TIRGUM_FINAL_MT_CACHE` | the model's folder | `gemma`: where LiteRT keeps its compiled GPU cache (~2.2 GB) |
+| `TIRGUM_FINAL_MT_MIN_FREE_MB` | `3000` | below this much free memory at start the final translator is not loaded |
 
 `/health` says `final_mt`; the session log has a `final_mt` line for every phrase (taken, or why not).
+
+**Gemma 4 E4B on LiteRT** (`TIRGUM_FINAL_MT=gemma`): the same worker, prompt, dictionary terms and checks, with Gemma 4
+E4B (`litert-community/gemma-4-E4B-it-litert-lm`, Apache-2.0, 3.5 GB) on LiteRT-LM's GPU engine, greedy and with
+thinking off. Measured 18.12 on the same eval set: chrF 64.6 against 66.5 for Hy-MT3, meaning a tie (22:22 of 100
+phrases; smoother Russian, more invented meaning), all 31 numbers right, 0.39 s a phrase (median); the first start
+compiles for ~11 s, later ones ~1 s.
+
+    uv venv -p 3.12 litert-venv && VIRTUAL_ENV=$PWD/litert-venv uv pip install --prerelease=allow -r requirements-litert.txt
+    hf download litert-community/gemma-4-E4B-it-litert-lm gemma-4-E4B-it.litertlm --local-dir models
 
 The server's log says `final asr on (…)` or `final asr off (why)`, and `/health` says it in `final_asr`. If the worker
 stops or does not answer in 15 s, the pass turns itself off until the server restarts, and the phrases keep the

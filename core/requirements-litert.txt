@@ -1,0 +1,2 @@
+# Gemma 4 E4B on LiteRT-LM for the final translation (TIRGUM_FINAL_MT=gemma), its own Python: core/litert-venv
+litert-lm-nightly==0.21.0.dev20261217
