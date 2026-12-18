@@ -81,8 +81,8 @@ MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
 MIN_FREE_MB = int(os.environ.get("TIRGUM_MIN_FREE_MB", "600"))     # refuse a new session below this much free memory
 FINAL_ASR = os.environ.get("TIRGUM_FINAL_ASR", "").strip().lower()   # "whisper": Whisper's final pass (final_asr.py); off by default
 FINAL_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MIN_FREE_MB", "3000"))   # Whisper turbo takes about 2.5 GB
-FINAL_MT = os.environ.get("TIRGUM_FINAL_MT", "").strip().lower()     # "hymt": the final translation with Hy-MT3 (final_mt.py); off by default
-FINAL_MT_ON = ("hymt", "milmmt")    # "milmmt", the earlier final translator's value, turns Hy-MT3 on: saved settings keep working
+FINAL_MT = os.environ.get("TIRGUM_FINAL_MT", "").strip().lower()     # "hymt": the final translation with Hy-MT3, "gemma": with Gemma 4 E4B on LiteRT (final_mt.py); off by default
+FINAL_MT_ON = ("hymt", "milmmt", "gemma")    # "milmmt", the earlier final translator's value, turns Hy-MT3 on: saved settings keep working
 FINAL_MT_MIN_FREE_MB = int(os.environ.get("TIRGUM_FINAL_MT_MIN_FREE_MB", "3000"))   # Hy-MT3 1.8B 6-bit takes about 1.6 GB; a margin stays
 REC_DIR = os.path.join(HERE, "recordings")
 RATE = 16000
@@ -145,17 +145,18 @@ class Models:
 
 
     def load_final_mt(self):
-        """Hy-MT3 for the final translations, only with TIRGUM_FINAL_MT=hymt and enough free memory; Bergamot otherwise."""
+        """Hy-MT3 (TIRGUM_FINAL_MT=hymt) or Gemma 4 E4B on LiteRT (=gemma) for the final translations, only with enough free
+        memory; Bergamot otherwise."""
         if FINAL_MT in ("", "0", "off", "none"): return
         if FINAL_MT not in FINAL_MT_ON:
-            self.final_mt_info = f"off (TIRGUM_FINAL_MT={FINAL_MT!r}: only 'hymt' is known)"; return
+            self.final_mt_info = f"off (TIRGUM_FINAL_MT={FINAL_MT!r}: only 'hymt' and 'gemma' are known)"; return
         free = free_mb()
         if free is not None and free < FINAL_MT_MIN_FREE_MB:
             self.final_mt_info = f"off ({free} MB free < {FINAL_MT_MIN_FREE_MB})"; return
         try:
             import final_mt
-            self.final_mt = final_mt.FinalMt()
-            self.final_mt_info = f"on (hy-mt3 {os.path.basename(self.final_mt.model.rstrip('/'))}, loaded in {self.final_mt.load_s}s)"
+            self.final_mt = final_mt.FinalMt(engine="gemma" if FINAL_MT == "gemma" else "hymt")
+            self.final_mt_info = f"on ({self.final_mt.name} {os.path.basename(self.final_mt.model.rstrip('/'))}, loaded in {self.final_mt.load_s}s)"
         except Exception as e:
             self.final_mt = None; self.final_mt_info = f"off ({e})"
 
@@ -248,7 +249,7 @@ class Session:
         self.wav = wave.open(base + ".wav", "wb"); self.wav.setnchannels(1); self.wav.setsampwidth(2); self.wav.setframerate(RATE)
         self.log = open(base + ".jsonl", "w", encoding="utf-8")
         self.note(t="start", device=device, mode=mode, mt=MODELS.mt_name,
-                  final_mt="hy-mt3" if MODELS.final_mt is not None and not MODELS.final_mt.dead else None,
+                  final_mt=MODELS.final_mt.name if MODELS.final_mt is not None and not MODELS.final_mt.dead else None,
                   final_asr="whisper" if MODELS.final is not None and not MODELS.final.dead else None)
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
                                  foreign=MODELS.foreign, final=MODELS.final)
@@ -387,7 +388,7 @@ def make_gate(dev):
             fin = MODELS.final; fmt = MODELS.final_mt
             body = json.dumps({"ok": MODELS.ready.is_set(), "err": MODELS.err, "sessions": len(SESSIONS), "free_mb": free_mb(),
                                "final_asr": ("whisper" if not fin.dead else f"failed: {fin.dead}") if fin is not None else MODELS.final_info,
-                               "final_mt": ("hy-mt3" if not fmt.dead else f"failed: {fmt.dead}") if fmt is not None else MODELS.final_mt_info})
+                               "final_mt": (getattr(fmt, "name", "hy-mt3") if not fmt.dead else f"failed: {fmt.dead}") if fmt is not None else MODELS.final_mt_info})
             return conn.respond(http.HTTPStatus.OK, body + "\n")
         if req.path != "/ws":
             return conn.respond(http.HTTPStatus.NOT_FOUND, "not found\n")

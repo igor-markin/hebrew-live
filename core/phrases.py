@@ -302,7 +302,7 @@ class Phrases:
         if not lt.says_something(out) or lt.has_hebrew(out): return ""
         return out
 
-    # ---- the final translation (final_mt.py, Hy-MT3), in the background ----
+    # ---- the final translation (final_mt.py: Hy-MT3 or Gemma 4 E4B), in the background ----
     def _poll_mt(self, wait=False):
         """Settled cards whose final translation came (or is late): the better text replaces Bergamot's, then the card's
         `final` goes out. The session never waits for it (MiLMMT before it took 0.57 s a phrase, 0.89 s p90, and held the audio up

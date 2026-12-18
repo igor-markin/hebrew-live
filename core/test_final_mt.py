@@ -100,6 +100,23 @@ class Submit(unittest.TestCase):
         self.assertIsNone(clause_mt.Translator(lambda t, s, d: list(t), None, "fake").final_submit("שלום"))
 
 
+class GemmaEngine(unittest.TestCase):
+    """TIRGUM_FINAL_MT=gemma: Gemma 4 E4B on LiteRT-LM in the same worker (18.12)."""
+    def test_no_model(self):
+        with self.assertRaisesRegex(RuntimeError, "no Gemma model"):
+            final_mt.FinalMt(engine="gemma", model="/nonexistent/gemma.litertlm")
+
+    def test_no_python(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".litertlm") as m:
+            with self.assertRaisesRegex(RuntimeError, "no litert-lm Python"):
+                final_mt.FinalMt(engine="gemma", model=m.name, python="/nonexistent/python")
+
+    def test_same_prompt(self):          # Tencent's prompt and the dictionary's terms, as for Hy-MT3
+        p = final_mt.prompt_of("אנא הקישו 2.", [("מכבי", "Маккаби")])
+        self.assertIn("מכבי translates to Маккаби", p); self.assertTrue(p.endswith("אנא הקישו 2."))
+
+
 class MenuPress(unittest.TestCase):
     """17.12 17:27: «אנא הקישו שמונה» went out as «Анальк - это деньги» (Whisper heard English in it)."""
     def languages(self, he, score):
