@@ -26,6 +26,8 @@ CONTEXT = {"שעה", "השעה", "בשעה", "לשעה", "משעה", "עד", "ב
 NOT_AFTER = {"יום", "ביום", "ליום", "מיום", "היום", "ימי", "בימי", "באר", "מבאר", "לבאר"}   # «יום שני» is Monday, «באר שבע» a town
 PRESS = {"הקישו", "להקיש", "הקישי", "הקש"}
 PRESS_LEAD = {"יש", "נא", "אנא"}
+# a menu key: «כוכבית אחת» is star-1 (18.12 14:39: left in words, the final translation dropped the 1 and no guard saw it)
+KEYS = {"כוכבית", "סולמית"}
 TWELVE = re.compile(r'(?<![\p{L}])([ובלמהשכ]{0,2})(שת|שנ)ם(?=\s+עשרה?(?![\p{L}]))')
 SAID_PLAINER = [(re.compile(r'(?<![\p{L}])([ו]?)למעבר לנציג(?![\p{L}])'), r'\1לשיחה עם נציג'),
                 (re.compile(r'(?<![\p{L}])מבית מכבי(?![\p{L}])(?!\s+שירותי)'), 'של מכבי')]
@@ -138,10 +140,10 @@ def _run(tokens, at, before, after_comma=False):
         nn = _number(_split(tokens[j])[1], False) if j < len(tokens) else None
         lst = (after_comma and bool(before) and before.isdigit()) or \
             (tail.startswith(',') and nn is not None and (nn[0] == '' or nn[0] == 'ו') and nn[1] in 'uxt')
-        contextual = lst or before is not None and (before in CONTEXT or prefix.endswith('ל') or prefix.endswith('מ'))
+        contextual = lst or before is not None and (before in CONTEXT or before in KEYS or prefix.endswith('ל') or prefix.endswith('מ'))
         if first[1] == 'אלף' or kind == 'H' or kind == 'T' and value == 1000: return None
         if kind == 'u' and not contextual: return None
-        if kind == 'u' and value == 1 and not lst and before != 'לחצו' and before not in ('שעה', 'בשעה', 'השעה'): return None
+        if kind == 'u' and value == 1 and not lst and before != 'לחצו' and before not in KEYS and before not in ('שעה', 'בשעה', 'השעה'): return None
     digits = clock or str(value)
     lead = first[0] + (prefix + '-' if prefix else '')
     return lead + digits + tail, j

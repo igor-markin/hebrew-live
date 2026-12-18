@@ -37,6 +37,16 @@ class Submit(unittest.TestCase):
         r = self.tr("Нажмите 2.").final_submit("אנא הקישו שתיים.").result(5)
         self.assertIsNone(r["why"])
 
+    def test_star_key_lost(self):    # 18.12 14:39: «כוכבית אחת» came out «нажмите звёздочку», the 1 lost
+        r = self.tr("Для присоединения к Маккаби нажмите звёздочку.").final_submit("להצטרפות למכבי, אנא הקישו כוכבית אחת.").result(5)
+        self.assertEqual((r["ru"], r["why"]), (None, "numbers"))
+
+    def test_star_key_kept(self):    # and «звёздочка 5» for «כוכבית חמש» is no longer refused
+        r = self.tr("Нажмите звёздочку 5.").final_submit("אנא הקישו כוכבית חמש.").result(5)
+        self.assertIsNone(r["why"])
+        r = self.tr("Нажмите решётку 2.").final_submit("אנא הקישו סולמית שתיים.").result(5)
+        self.assertIsNone(r["why"])
+
     def test_refused(self):
         r = self.tr("Нажмите 5.").final_submit("אנא הקישו 2.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "numbers"))
