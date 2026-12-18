@@ -31,7 +31,7 @@ def write_call(rec_dir, name=NAME, seconds=1.0):
          "rejected": "same", "cer": 0.0},
         {"t": "final", "ts": 101.3, "id": 1, "he": "שלום עולם", "ru": "Привет, мир", "reason": "pause", "state": "same",
          "audio_s": [0.1, 0.9]},
-        {"t": "final_mt", "ts": 101.5, "card": 1, "he": "שלום עולם", "ru_bergamot": "Привет, мир", "ru_milmmt": "Здравствуй, мир",
+        {"t": "final_mt", "ts": 101.5, "card": 1, "he": "שלום עולם", "ru_bergamot": "Привет, мир", "ru_final": "Здравствуй, мир",
          "used": True, "why": None, "ms": 480.0, "late_s": 0.4},
         {"t": "final_asr", "ts": 102.0, "card": 2, "he_zipformer": "בדיקה", "used": False, "rejected": "short"},
         {"t": "final", "ts": 102.1, "id": 2, "he": "בדיקה", "ru": "Проверка", "reason": "stopped", "state": "skipped"},
@@ -122,11 +122,11 @@ class Http(unittest.TestCase):
         d = json.loads(body)
         self.assertEqual((status, d["state"], d["free_mb"], d["sessions"]), (200, "ready", 4321, []))
         self.assertEqual(d["models"]["final_mt"], {"on": False, "info": "off"})
-        self.srv.MODELS.final_mt = types.SimpleNamespace(dead=""); self.srv.MODELS.final_mt_info = "on (milmmt milmmt-4b)"
+        self.srv.MODELS.final_mt = types.SimpleNamespace(dead=""); self.srv.MODELS.final_mt_info = "on (hy-mt3 hy-mt3-1.8b-6bit)"
         self.srv.FINAL_MT_MIN_FREE_MB = 5000
         d = json.loads(self.req("GET", "/admin/api/status")[2])
-        self.assertEqual(d["models"]["final_mt"], {"on": True, "info": "on (milmmt milmmt-4b)"})
-        self.assertEqual(d["load_min_free_mb"]["milmmt"], 5000)
+        self.assertEqual(d["models"]["final_mt"], {"on": True, "info": "on (hy-mt3 hy-mt3-1.8b-6bit)"})
+        self.assertEqual(d["load_min_free_mb"]["final_mt"], 5000)
 
     def test_settings_post(self):
         with open(self.a.env_file, "w") as f: f.write("# mine\nSOMETHING_ELSE=1\n")
@@ -163,9 +163,10 @@ class Http(unittest.TestCase):
         d = json.loads(self.req("GET", f"/admin/api/call?name={NAME}")[2])
         self.assertEqual([x["id"] for x in d["cards"]], [1, 2])
         self.assertEqual(d["cards"][0]["whisper"]["rejected"], "same")
-        self.assertEqual((c["milmmt_tries"], c["milmmt_used"]), (2, 1))
-        self.assertEqual(d["cards"][0]["milmmt"]["ru_milmmt"], "Здравствуй, мир")
-        self.assertEqual((d["cards"][1]["milmmt"]["used"], d["cards"][1]["milmmt"]["why"]), (False, "same"))
+        self.assertEqual((c["final_mt_tries"], c["final_mt_used"]), (2, 1))
+        self.assertEqual(d["cards"][0]["final_mt"]["ru_final"], "Здравствуй, мир")
+        self.assertEqual(d["cards"][1]["final_mt"]["ru_final"], "Проверка")     # ru_milmmt of a recording before 18.12
+        self.assertEqual((d["cards"][1]["final_mt"]["used"], d["cards"][1]["final_mt"]["why"]), (False, "same"))
         self.assertEqual(d["events"][0], {"t": "gender", "at": 0.5, "other": "f", "was": None, "why": "start"})
         self.assertEqual(self.req("GET", "/admin/api/call?name=../../etc/passwd")[0], 404)
 

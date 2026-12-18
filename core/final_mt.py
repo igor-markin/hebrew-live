@@ -1,43 +1,47 @@
-"""The final translation of a settled phrase with MiLMMT-46 4B (Xiaomi's translation model on Gemma 3, 4-bit MLX, on the
-Mac's GPU); Bergamot keeps the live drafts and stays the fallback.
+"""The final translation of a settled phrase with Hy-MT3 1.8B (Tencent's translation model, 6-bit MLX, on the Mac's GPU),
+given the dictionary's terms as reference translations; Bergamot keeps the live drafts and stays the fallback.
 
-Why: measured 17.12 (my Russian references, one rater) the meaning was right in 86 of 100 Common Voice phrases with
-MiLMMT against 65 with Bergamot, and in 24 of 27 phrases of real calls against 16; chrF 64.3 against 56.2.
-Bergamot pivots through English and loses gender, word order and idioms.
+Why: measured 18.12 on the set of 17.12 (Common Voice 100 + 30 gender phrases + 27 phrases of a real call, my Russian
+references, one rater): chrF 66.5 against 64.3 for MiLMMT-46 4B (the final translator before) and 56.2 for Bergamot; the
+meaning about as MiLMMT's (~87 of 100, ~25 of 27), all 31 numbers right, 0.38 s a phrase (median, low priority), 1.5 GB.
+Without the terms it wrote «Рашион-Латцион», «Макбей»; with them «Ришон-ле-Цион», «Маккаби», «логопед».
+Report: ~/Dev/assistant/out/tirgum/mt-small-mlx-2026-12-18.md (not in the repository).
 
 How:
-- a settled card (its final pass and Whisper's done) goes to MiLMMT once, in the background (`Translator.final_submit`):
-  the session never waits for it. Run in line it held the audio up to 3 s (12 calls of 16.12 replayed in real time,
-  17.12). Until it answers the card shows Bergamot's text; its `final` event goes out with MiLMMT's text, or with
-  Bergamot's after `phrases.FINAL_MT_WAIT` (3 s). The drafts on the screen stay Bergamot, 0.05 s;
-- the Hebrew goes as said, without the dictionary's term marks (MiLMMT copies them into the text: «на номер компания»);
-  only when a dictionary name comes out garbled («Макби») it goes again with marks (clause_mt.Translator._final);
-  numbers and menus said in words are digits first (translator_text.hebrew), as for Bergamot;
-- MiLMMT's text is taken only when its figures agree with the Hebrew (number_guard: it dropped or changed a number in 2
-  of 31 phrases with numbers), it has no Hebrew, and its length is sane; otherwise Bergamot translates as before;
+- a settled card (its final pass and Whisper's done) goes to the model once, in the background (`Translator.final_submit`):
+  the session never waits for it. Until it answers the card shows Bergamot's text; its `final` event goes out with the
+  model's text, or with Bergamot's after `phrases.FINAL_MT_WAIT` (3 s). The drafts on the screen stay Bergamot, 0.05 s;
+- the Hebrew goes as said with the dictionary's terms found in it (terms.Terms.pairs) in Tencent's terminology prompt
+  («Reference the following translations: X translates to Y»); a dictionary name still garbled is respelt
+  (clause_mt._respell), else the text is not used; numbers and menus said in words are digits first (translator_text.hebrew);
+- the model's text is taken only when its figures agree with the Hebrew (number_guard), it has no Hebrew, and its length
+  is sane; otherwise Bergamot's stays;
 - gender (gender.fix), the weekday guard and append_live's mismatch check run after it as after Bergamot
   (phrases._take_mt); every try is logged as `final_mt`.
 
-MiLMMT runs in its own process on its own Python with mlx-lm (`TIRGUM_FINAL_MT_PY`, core/mt-venv: requirements-mt.txt),
+The model runs in its own process on its own Python with mlx-lm (`TIRGUM_FINAL_MT_PY`, core/mt-venv: requirements-mt.txt),
 loaded once; one queue for every session (`FinalMt.translate` holds a lock).
 
 As a worker (FinalMt starts it):  python final_mt.py --worker MODEL_DIR
-  stdin : one JSON line {"id":..., "he": "..."}
+  stdin : one JSON line {"id":..., "he": "...", "terms": [["he", "ru"], ...]}
   stdout: {"t":"ready", "load_s":...} then one JSON line per request: {"id":..., "ru":..., "ms":..., ...} or {"id":..., "err":...}
 """
 import json, os, re, select, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODEL_REPO = "translate-studio/MiLMMT-46-4B-v1.0-4bit-MLX"
+MODEL_REPO = "translate-studio/Hunyuan-MT3-1.8B-6bit-MLX"     # Apache-2.0; revision a01dd0c0bf2478e3cdb7b5edc7936648f529209e
 DEFAULT_PY = os.path.join(HERE, "mt-venv", "bin", "python")
-DEFAULT_MODEL = os.path.join(HERE, "models", "milmmt-4b")
-TIMEOUT_S = 6.0                     # one phrase; past this the worker is taken for stuck, stopped, and MiLMMT is off
-PROMPT = "Translate this from Hebrew to Russian:\nHebrew: {he}\nRussian:"     # the model card's format
+DEFAULT_MODEL = os.path.join(HERE, "models", "hy-mt3-1.8b-6bit")
+TIMEOUT_S = 6.0                     # one phrase; past this the worker is taken for stuck, stopped, and the final translation is off
+# Tencent's prompts (the Hy-MT3 model card); this 6-bit build has no chat template, so its format is written out here
+ASK = "Translate the following text into Russian. Note that you must ONLY output the translated result without any additional explanation:\n\n{he}"
+REFER = "Reference the following translations:\n{pairs}\n"
+CHAT = "<\uff5chy_begin\u2581of\u2581sentence\uff5c><\uff5chy_User\uff5c>{user}<\uff5chy_Assistant\uff5c>"
 _HEBREW = re.compile(r"[֐-׿]")
 
 
 def usable(he, ru, issues):
-    """Why MiLMMT's text is not taken ('' when it is). `issues`: number_guard.check(he, ru)."""
+    """Why the model's text is not taken ('' when it is). `issues`: number_guard.check(he, ru)."""
     if not ru or not re.search(r"\w", ru): return "empty"
     if _HEBREW.search(ru): return "hebrew"
     n_he, n_ru = len(he.split()), len(ru.split())
@@ -68,7 +72,7 @@ class FinalMt:
                                   stdout=subprocess.PIPE, stderr=err, bufsize=0)
         line = self._read_line(300.0)                    # loading and the warm-up
         if not line or json.loads(line).get("t") != "ready":
-            self.close(); raise RuntimeError(f"the MiLMMT worker did not start (see final_mt.log): {line!r}")
+            self.close(); raise RuntimeError(f"the final translation's worker did not start (see final_mt.log): {line!r}")
         self.load_s = json.loads(line).get("load_s")
 
     def _read_line(self, timeout):
@@ -81,7 +85,7 @@ class FinalMt:
             buf += ch
         return buf.decode()
 
-    def translate(self, he):
+    def translate(self, he, terms=()):
         if self.dead: raise RuntimeError(self.dead)
         t_wait = time.time()
         with self.lock:
@@ -89,7 +93,7 @@ class FinalMt:
             if self.dead: raise RuntimeError(self.dead)
             self.n += 1; t0 = time.time()
             try:
-                self.p.stdin.write((json.dumps({"id": self.n, "he": he}, ensure_ascii=False) + "\n").encode()); self.p.stdin.flush()
+                self.p.stdin.write((json.dumps({"id": self.n, "he": he, "terms": [list(t) for t in terms]}, ensure_ascii=False) + "\n").encode()); self.p.stdin.flush()
                 line = self._read_line(TIMEOUT_S)
             except (BrokenPipeError, OSError) as e:
                 line = None; self.dead = f"worker: {e}"
@@ -114,17 +118,22 @@ def _engine(model_dir):
     from mlx_lm import load, generate
     from mlx_lm.sample_utils import make_sampler
     model, tok = load(model_dir)
-    tok.add_eos_token("<end_of_turn>")             # the model ends a translation with Gemma's turn end
     greedy = make_sampler(temp=0.0)
 
-    def run(he):
+    def run(he, terms=()):
         t0 = time.perf_counter()
-        prompt = PROMPT.format(he=he.strip())
+        prompt = CHAT.format(user=prompt_of(he, terms))
         n_in = len(tok.encode(he))
         out = generate(model, tok, prompt=prompt, max_tokens=min(256, 3 * n_in + 24), sampler=greedy, verbose=False)
         ru = out.strip().split("\n")[0].strip()
         return {"ru": ru, "ms": round((time.perf_counter() - t0) * 1000, 1), "peak_mb": round(mx.get_peak_memory() / 1048576)}
     return run
+
+
+def prompt_of(he, terms=()):
+    """The user turn: Tencent's terminology prompt when the dictionary has terms for this phrase, its plain one otherwise."""
+    refer = REFER.format(pairs="".join(f"{a} translates to {b}\n" for a, b in terms)) if terms else ""
+    return refer + ASK.format(he=he.strip())
 
 
 def worker(model_dir):
@@ -135,7 +144,7 @@ def worker(model_dir):
     out.write((json.dumps({"t": "ready", "load_s": round(time.time() - t, 1)}) + "\n").encode()); out.flush()
     for line in sys.stdin.buffer:
         head = json.loads(line)
-        try: r = {"id": head["id"], **run(head["he"])}
+        try: r = {"id": head["id"], **run(head["he"], head.get("terms") or ())}
         except Exception as e: r = {"id": head["id"], "err": f"{type(e).__name__}: {e}"[:300]}
         out.write((json.dumps(r, ensure_ascii=False) + "\n").encode()); out.flush()
 

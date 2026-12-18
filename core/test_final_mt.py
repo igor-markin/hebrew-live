@@ -1,4 +1,4 @@
-"""MiLMMT's final translation without the model: the checks (final_mt.usable) and the background path
+"""The final translation (Hy-MT3) without the model: the checks (final_mt.usable) and the background path
 (clause_mt.Translator.final_submit, phrases.Phrases._take_mt) with a fake worker.
 
   ./venv/bin/python -m unittest test_final_mt
@@ -11,7 +11,7 @@ import clause_mt, final_mt, number_guard
 class Fake:
     dead = ""
     def __init__(self, out): self.out = out
-    def translate(self, he): return {"ru": self.out, "wall_ms": 1.0, "wait_ms": 0.0}
+    def translate(self, he, terms=()): self.terms = list(terms); return {"ru": self.out, "wall_ms": 1.0, "wait_ms": 0.0}
 
 
 def check(he, ru): return final_mt.usable(he, ru, number_guard.check(he, ru, "he", "ru"))
@@ -33,7 +33,7 @@ class Submit(unittest.TestCase):
         r = self.tr("Для справки нажмите 2.").final_submit("למוקד המידע, אנא הקישו 2.").result(5)
         self.assertEqual((r["ru"], r["why"]), ("Для справки нажмите 2.", None))
 
-    def test_numbers_said_in_words(self):    # translator_text.hebrew turns them into digits before MiLMMT sees them
+    def test_numbers_said_in_words(self):    # translator_text.hebrew turns them into digits before the model sees them
         r = self.tr("Нажмите 2.").final_submit("אנא הקישו שתיים.").result(5)
         self.assertIsNone(r["why"])
 
@@ -41,26 +41,26 @@ class Submit(unittest.TestCase):
         r = self.tr("Нажмите 5.").final_submit("אנא הקישו 2.").result(5)
         self.assertEqual((r["ru"], r["why"]), (None, "numbers"))
 
-    def names(self, *outs):             # the worker's answers in turn: without marks, then with them
+    def names(self, out):
         import terms
-        f = Fake(None); f.translate = lambda he, it=iter(outs): {"ru": next(it), "wall_ms": 1.0, "wait_ms": 0.0}
-        return clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=f)
+        f = Fake(out)
+        return clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(), "fake", final=f), f
 
-    def test_name_right(self):           # the name in any case form: MiLMMT's text as is, no second pass
-        r = self.names("Мы в Маккаби.").final_submit("אנחנו במכבי.").result(5)
+    def test_terms_given(self):          # the dictionary's terms said in the phrase go to the model as reference translations
+        tr, f = self.names("Мы в Маккаби.")
+        r = tr.final_submit("אנחנו במכבי.").result(5)
         self.assertEqual((r["ru"], r["why"], r.get("names_lost")), ("Мы в Маккаби.", None, None))
+        self.assertIn(("מכבי", "Маккаби"), f.terms)
 
-    def test_name_garbled(self):         # «Макби»: again with מכבי as a mark, the dictionary's «Маккаби»
-        r = self.names("Вы позвонили в макби.", "Вы позвонили в 9301.").final_submit("הגעתם למכבי.").result(5)
-        self.assertEqual((r["ru"], r["why"], r["names_lost"]), ("Вы позвонили в Маккаби.", None, ["Маккаби"]))
+    def test_no_terms(self):
+        tr, f = self.names("Я хочу купить одежду во вторник.")
+        tr.final_submit("אני רוצה לקנות בגדים ביום שלישי.").result(5)
+        self.assertEqual(f.terms, [])
 
-    def test_name_mark_lost(self):       # the mark lost too: MiLMMT's not used, Bergamot's stays
-        r = self.names("Вы позвонили в макби.", "Вы позвонили в макби.").final_submit("הגעתם למכבי.").result(5)
-        self.assertEqual((r["ru"], r["why"]), (None, "names"))
-
-    def test_name_as_year(self):         # «в 9301 году»: the mark read as a year
-        r = self.names("Я из макби.", "Я родился в 9301 году.").final_submit("נולדתי במכבי.").result(5)
-        self.assertEqual((r["ru"], r["why"]), (None, "names"))
+    def test_name_garbled(self):         # «макби» (lower case, so not respelt): not used, Bergamot's stays
+        tr, _ = self.names("Вы позвонили в макби.")
+        r = tr.final_submit("הגעתם למכבי.").result(5)
+        self.assertEqual((r["ru"], r["why"], r["names_lost"]), (None, "names", ["Маккаби"]))
 
     def test_name_in_shared_place(self):  # the server's dictionary: «Маккаби» inside a place of the shared index (call 17.12 17:08)
         import terms
@@ -68,15 +68,15 @@ class Submit(unittest.TestCase):
             ["круглосуточной горячей линии Маккаби", "круглосуточной горячей линии Маккаби", "круглосуточную горячую линию Маккаби",
              "круглосуточной горячей линией Маккаби", "круглосуточной горячей линии Маккаби"])
         index = terms.Index("he\tru\ten\tscope\tregister\ttopic\tsource\tprefix\tforms\n" + row + "\n")
-        f = Fake(None); outs = iter(["Добро пожаловать в центр «Макби».", "Добро пожаловать в 9301."])
-        f.translate = lambda he: {"ru": next(outs), "wall_ms": 1.0, "wait_ms": 0.0}
+        f = Fake("Добро пожаловать в центр «Макби».")
         tr = clause_mt.Translator(lambda t, s, d: list(t), terms.Terms(index=index), "fake", final=f)
         r = tr.final_submit("ברוכים הבאים למוקד מכבי ללא הפסקה.").result(5)
-        self.assertEqual((r["why"], r["names_lost"]), (None, ["Маккаби"]))
+        self.assertIn(("מוקד מכבי ללא הפסקה", "круглосуточная горячая линия Маккаби"), f.terms)
+        self.assertEqual((r["why"], r["names_lost"], r.get("respelt")), (None, ["Маккаби"], True))
         self.assertIn("Маккаби", r["ru"])
 
     def test_name_respelt(self):         # only the misspelt word changes, no second pass (17.12 17:27)
-        r = self.names("Добро пожаловать в центр «Макби».").final_submit("ברוכים הבאים למכבי.").result(5)
+        r = self.names("Добро пожаловать в центр «Макби».")[0].final_submit("ברוכים הבאים למכבי.").result(5)
         self.assertEqual((r["ru"], r["why"], r.get("respelt")), ("Добро пожаловать в центр «Маккаби».", None, True))
 
     def test_respell(self):

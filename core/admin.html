@@ -209,20 +209,20 @@ function onOff(x) { const broke = /сломал/.test(x.info || ""); return x.on
 function memNote(d) {
   const L = d.load_min_free_mb || {}, out = [];
   if (d.free_mb == null) return "";
-  if (L.milmmt && d.models.final_mt && d.models.final_mt.on && d.free_mb < L.milmmt) out.push(`MiLMMT при перезапуске не загрузится (нужно ${L.milmmt} МБ)`);
+  if (L.final_mt && d.models.final_mt && d.models.final_mt.on && d.free_mb < L.final_mt) out.push(`Hy-MT3 при перезапуске не загрузится (нужно ${L.final_mt} МБ)`);
   if (L.whisper && d.models.final.on && d.free_mb < L.whisper) out.push(`Whisper при перезапуске не загрузится (нужно ${L.whisper} МБ)`);
   return out.length ? `<div class="small" style="color:var(--warn);font-weight:600">! ${esc(out.join("; "))}</div>` : "";
 }
 function tiles(d) {
   const m = d.models, fm = m.final_mt || {on: false}, low = d.free_mb != null && d.free_mb < d.min_free_mb;
-  const L = d.load_min_free_mb || {}, tight = d.free_mb != null && fm.on && L.milmmt && d.free_mb < L.milmmt;
+  const L = d.load_min_free_mb || {}, tight = d.free_mb != null && fm.on && L.final_mt && d.free_mb < L.final_mt;
   const t = (cls, label, big, sub) => `<div class="tile${cls ? " " + cls : ""}"><b>${label}</b><div class="big">${big}</div><div class="small muted">${sub}</div></div>`;
   return [
     t("", "Звонки сейчас", d.sessions.length + " из " + d.max_sessions, d.paused ? "⏸ приём на паузе" : "✓ приём открыт"),
     t(low ? "bad" : tight ? "warn" : "", "Свободная память", d.free_mb == null ? "—" : (d.free_mb / 1024).toFixed(1).replace(".", ",") + " ГБ",
-      low ? "✖ мало: звонок не начнётся" : tight ? "! мало для MiLMMT при перезапуске" : "✓ хватает"),
+      low ? "✖ мало: звонок не начнётся" : tight ? "! мало для Hy-MT3 при перезапуске" : "✓ хватает"),
     t("", "Распознавание", m.final.on ? "Whisper" : "Зипформер", m.final.on ? "✓ второй проход включён" : "○ без второго прохода"),
-    t("", "Перевод", fm.on ? "MiLMMT" : (MTN[m.mt] || m.mt || "—"), fm.on ? "✓ чистовик MiLMMT, черновик " + (MTN[m.mt] || m.mt) : "○ без чистовика"),
+    t("", "Перевод", fm.on ? "Hy-MT3" : (MTN[m.mt] || m.mt || "—"), fm.on ? "✓ чистовик Hy-MT3, черновик " + (MTN[m.mt] || m.mt) : "○ без чистовика"),
   ].join("");
 }
 const STATES = {ready: ["ok", "✓", "Работает"], paused: ["warn", "⏸", "Пауза: новые звонки не принимаются"], loading: ["info", "…", "Загружает модели"],
@@ -260,10 +260,10 @@ async function refresh() {
     ["Состояние", m.ready ? badge("ok", "✓", "загружены") : d.err ? badge("bad", "✖", d.err) : badge("info", "…", "загружаются")],
     ["Распознавание", m.asr ? esc(m.asr) : "—"],
     ["Перевод", (m.mt ? esc(MTN[m.mt] || m.mt) + ' <span class="small muted">— черновик</span>' : "—") +
-      (fm.on ? '<div>MiLMMT-4B <span class="small muted">— чистовик</span></div>' : "")],
+      (fm.on ? '<div>Hy-MT3 1.8B <span class="small muted">— чистовик</span></div>' : "")],
     ["Whisper (второй проход)", onOff(f) +
       `<div class="small muted">${esc(f.info === "off" ? "не включён в настройках" : f.info)}</div>`],
-    ["MiLMMT (чистовой перевод)", onOff(fm) + `<div class="small muted">${esc(fm.info === "off" ? "не включён в настройках" : fm.info)}</div>`],
+    ["Hy-MT3 (чистовой перевод)", onOff(fm) + `<div class="small muted">${esc(fm.info === "off" ? "не включён в настройках" : fm.info)}</div>`],
     ["Проверка русского/английского", m.foreign ? badge("ok", "✓", "включена") : badge("info", "○", "выключена")],
     ["Словарь", esc(dic)],
   ].map(([k, x]) => `<div class="kv"><b>${k}</b>${x}</div>`).join("");
@@ -363,7 +363,7 @@ async function loadCalls() {
   $("#calls").innerHTML = d.calls && d.calls.length ? d.calls.map((c) => `<div class="call" data-name="${esc(c.name)}" tabindex="0" role="button">
       <div><b>${esc(c.time)}</b> · ${esc(c.device)}${c.live ? " " + badge("ok", "●", "идёт сейчас") : ""}</div>
       <div class="muted">${dur(c.seconds)}</div>
-      <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · фраз: ${c.cards}${c.whisper_tries ? ` · Whisper взят: ${c.whisper_used} из ${c.whisper_tries}` : ""}${c.milmmt_tries ? ` · MiLMMT взят: ${c.milmmt_used} из ${c.milmmt_tries}` : ""}${c.gender_changes ? ` · смен пола: ${c.gender_changes}` : ""}</div>
+      <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · фраз: ${c.cards}${c.whisper_tries ? ` · Whisper взят: ${c.whisper_used} из ${c.whisper_tries}` : ""}${c.final_mt_tries ? ` · чистовик взят: ${c.final_mt_used} из ${c.final_mt_tries}` : ""}${c.gender_changes ? ` · смен пола: ${c.gender_changes}` : ""}</div>
       <div class="small muted">${(c.bytes / 1048576).toFixed(1)} МБ</div></div>`).join("") : '<span class="muted">Записей нет.</span>';
   document.querySelectorAll(".call").forEach((el) => { el.onclick = () => openCall(el.dataset.name); el.onkeydown = (e) => { if (e.key === "Enter") openCall(el.dataset.name); }; });
 }
@@ -376,7 +376,7 @@ async function openCall(name) {
   box.innerHTML = `<div class="row" style="justify-content:space-between"><button class="link" id="back">← Все звонки</button>
       <button class="act danger" id="del"${c.live ? " disabled" : ""}>Удалить звонок</button></div>
     <h2 style="margin-top:12px">${esc(c.time)} · ${esc(c.device)}</h2>
-    <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · ${dur(c.seconds)} · фраз: ${c.cards.length} · перевод: ${esc(MTN[c.mt] || c.mt || "—")}${c.final_mt ? " + MiLMMT" : ""} · Whisper: ${c.final_asr ? "включён" : "выключен"}${c.live ? " · " + badge("ok", "●", "идёт сейчас") : ""}</div>
+    <div class="small muted">${c.mode === "meeting" ? "встреча" : "звонок"} · ${dur(c.seconds)} · фраз: ${c.cards.length} · перевод: ${esc(MTN[c.mt] || c.mt || "—")}${c.final_mt ? " + " + (c.final_mt === "milmmt" ? "MiLMMT" : "Hy-MT3") : ""} · Whisper: ${c.final_asr ? "включён" : "выключен"}${c.live ? " · " + badge("ok", "●", "идёт сейчас") : ""}</div>
     ${c.has_wav ? `<audio id="player" controls preload="metadata" src="/admin/audio/${encodeURIComponent(c.name)}.wav"></audio>` : '<p class="muted">Звука нет.</p>'}
     <div>${items.map((i) => i.html).join("") || '<p class="muted">Фраз нет.</p>'}</div>`;
   $("#back").onclick = loadCalls;
@@ -402,11 +402,11 @@ function phrase(x) {
       <div class="small muted">Зипформер:</div><div class="he" lang="he">${esc(w.he_zipformer)}</div><div class="ru">${esc(w.ru_zipformer)}</div>
       <div class="small muted">Whisper${w.cer != null ? " (отличие " + Math.round(w.cer * 100) + " %)" : ""}${w.ms ? ", " + Math.round(w.ms) + " мс" : ""}${w.voiced_s != null ? ", речи " + w.voiced_s + " с" : ""}:</div>
       <div class="he" lang="he">${esc(w.he_whisper || "—")}</div><div class="ru">${esc(w.ru_whisper || "—")}</div>${w.err ? `<div class="small">${badge("bad", "✖", w.err)}</div>` : ""}</details>` : "";
-  const mt = x.milmmt;
-  if (mt) wb += " " + (mt.used ? badge("ok", "✓", "перевод MiLMMT") : badge("info", "○", "MiLMMT не взят: " + (MTWHY[mt.why] || mt.why || "?")));
-  const mdet = mt ? `<details><summary>Bergamot и MiLMMT</summary><div class="cmp">
+  const mt = x.final_mt;
+  if (mt) wb += " " + (mt.used ? badge("ok", "✓", "чистовой перевод") : badge("info", "○", "чистовик не взят: " + (MTWHY[mt.why] || mt.why || "?")));
+  const mdet = mt ? `<details><summary>Bergamot и чистовик</summary><div class="cmp">
       <span>Bergamot</span><span class="ru">${esc(mt.ru_bergamot || "—")}</span>
-      <span>MiLMMT${mt.ms ? ", " + Math.round(mt.ms) + " мс" : ""}</span><span class="ru">${esc(mt.ru_milmmt || "—")}</span></div>
+      <span>Чистовик${mt.ms ? ", " + Math.round(mt.ms) + " мс" : ""}</span><span class="ru">${esc(mt.ru_final || "—")}</span></div>
       ${mt.err ? `<div class="small">${badge("bad", "✖", mt.err)}</div>` : ""}</details>` : "";
   return `<div class="ph"><div class="meta"><b>#${x.id}</b>${a != null ? `<button class="link" data-seek="${Math.max(0, a - 0.3)}">▶ ${clock(a)}</button>` : ""}
       <span>${esc(REASON[x.reason] || x.reason || "")}</span>${x.state ? "<span>· " + esc(STATE[x.state] || x.state) + "</span>" : ""}${x.foreign ? "<span>· " + esc(foreignText(x.foreign)) + "</span>" : ""} ${wb}</div>

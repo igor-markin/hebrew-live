@@ -306,6 +306,18 @@ class Terms:
         out.append(text[at:])
         return ''.join(out)
 
+    def pairs(self, text):
+        """The terms said in `text` as (Hebrew, Russian) pairs, for a translator that takes reference translations
+        (final_mt): the owner's word list, then the shared index, then the built-in phrases; each pair once."""
+        out = list(self.vocabulary.heard(text))
+        if self.index is not None and len(normalize(text)) == len(text):
+            for _s, _e, _pre, he, ru, _en, _scope in self.index.plan(text, 'speech')[2]:
+                if ru: out.append((he, ru))
+        for rx, ru in ENTRIES:
+            out += [(m.group(0).strip(), ru) for m in rx.finditer(text)]
+        seen = set()
+        return [p for p in out if not (p in seen or seen.add(p))]
+
     def mark(self, text):
         """`text` with its terms as marks, and the Russian of each mark in order."""
         ru = []

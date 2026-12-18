@@ -51,13 +51,14 @@ SETTINGS = [
          choices=[["bergamot", "Bergamot (быстрый, 60 МБ)"], ["nllb", "NLLB 1.3B (медленнее, 1,4 ГБ)"]],
          help="Bergamot переводит фразу примерно за 15 мс, NLLB — примерно за 400 мс."),
     dict(key="TIRGUM_FINAL_MT", kind="choice", default="", group="Перевод",
-         title="Чистовой перевод MiLMMT",
-         choices=[["", "выключен (только Bergamot)"], ["milmmt", "включён"]],
-         help="Законченную фразу заново переводит MiLMMT-4B в фоне: точнее Bergamot, числа проверяются. Около 3 ГБ памяти, "
+         title="Чистовой перевод Hy-MT3",
+         choices=[["", "выключен (только Bergamot)"], ["hymt", "включён"]],
+         help="Законченную фразу заново переводит Hy-MT3 1.8B в фоне со словарём терминов: точнее Bergamot, числа проверяются. "
+              "Около 1,6 ГБ памяти, "
               "около 0,5 с на фразу. Не успел или ошибся — остаётся перевод Bergamot."),
-    dict(key="TIRGUM_FINAL_MT_MIN_FREE_MB", kind="int", default="5000", min=0, max=65536, group="Перевод",
-         title="MiLMMT: свободная память при запуске, МБ",
-         help="Если при запуске сервера свободно меньше, MiLMMT не загружается и перевод идёт только через Bergamot."),
+    dict(key="TIRGUM_FINAL_MT_MIN_FREE_MB", kind="int", default="3000", min=0, max=65536, group="Перевод",
+         title="Hy-MT3: свободная память при запуске, МБ",
+         help="Если при запуске сервера свободно меньше, Hy-MT3 не загружается и перевод идёт только через Bergamot."),
     dict(key="TIRGUM_MT_THREADS", kind="int", default="1", min=1, max=8, group="Перевод",
          title="Bergamot: потоков",
          help="Сколько ядер процессора даёт себе переводчик Bergamot."),
@@ -187,7 +188,7 @@ def summarize(rec_dir, name, live=False):
     size = sum(os.path.getsize(p) for p in (jl, wav) if os.path.isfile(p))
     return {"name": name, "time": rec_time(name), "device": start.get("device") or name.split("-", 2)[-1].rsplit("-", 1)[0],
             "mode": start.get("mode"), "mt": start.get("mt"), "final_asr": start.get("final_asr"),
-            "final_mt": start.get("final_mt"), "milmmt_tries": len(mts), "milmmt_used": sum(1 for e in mts if e.get("used")),
+            "final_mt": start.get("final_mt"), "final_mt_tries": len(mts), "final_mt_used": sum(1 for e in mts if e.get("used")),
             "seconds": round(dur, 1) if isinstance(dur, (int, float)) else None,
             "cards": sum(1 for e in ev if e.get("t") == "final"), "whisper_tries": len(tries),
             "whisper_used": sum(1 for e in tries if e.get("used")),
@@ -226,7 +227,8 @@ def call_detail(rec_dir, name, live=False):
             card(e["card"])["whisper"] = {k: e.get(k) for k in ("he_zipformer", "he_whisper", "ru_zipformer", "ru_whisper", "used",
                                                                  "rejected", "cer", "ms", "voiced_s", "err")}
         elif t == "final_mt" and e.get("card") is not None:
-            card(e["card"])["milmmt"] = {k: e.get(k) for k in ("ru_bergamot", "ru_milmmt", "used", "why", "ms", "late_s", "err")}
+            card(e["card"])["final_mt"] = dict({k: e.get(k) for k in ("ru_bergamot", "used", "why", "ms", "late_s", "err")},
+                                              ru_final=e.get("ru_final", e.get("ru_milmmt")))   # ru_milmmt: recordings before 18.12
         elif t == "language" and e.get("card") is not None:
             card(e["card"])["language"] = {k: e.get(k) for k in ("hebrew_score", "share", "ru_hebrew")}
         elif t == "final_pass" and e.get("card") is not None:
@@ -356,7 +358,7 @@ class Admin:
                 "sessions": sessions, "max_sessions": self.srv.MAX_SESSIONS, "free_mb": self.srv.free_mb(),
                 "min_free_mb": self.srv.MIN_FREE_MB,
                 "load_min_free_mb": {"whisper": getattr(self.srv, "FINAL_MIN_FREE_MB", None),
-                                     "milmmt": getattr(self.srv, "FINAL_MT_MIN_FREE_MB", None)},
+                                     "final_mt": getattr(self.srv, "FINAL_MT_MIN_FREE_MB", None)},
                 "models": {"ready": m.ready.is_set(), "asr": "зипформер ivrit-ai (sherpa-onnx)" if m.rec is not None else None,
                            "mt": m.mt_name or None, "foreign": m.foreign is not None, "final": final, "final_mt": final_mt,
                            "dictionary": dic},
