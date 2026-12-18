@@ -7,7 +7,9 @@ client -> server
   binary frame : PCM signed 16-bit little-endian, 16 kHz, mono (any length; 100 ms is typical)
   text frame   : {"t":"hello", "device":"pixel", "mode":"call"|"meeting", "other_gender":"m"|"f"|null}   (first, optional)
                  hello may carry "voice": {"f": "emma", "m": "adam"} (BlueTTS stock voices): each final's Russian is then
-                 read by BlueTTS and sent as {"t":"voice", "id":n, "sr":16000, "pcm":<base64 int16>} (17.12)
+                 read aloud and sent as {"t":"voice", "id":n, "sr":16000, "pcm":<base64 int16>} (17.12). Since 18.12
+                 Silero reads it (xenia / aidar by the other side's gender) and the names only pick the BlueTTS voice
+                 used with TIRGUM_RU_VOICE=blue or when Silero fails (silero_tts.py)
                  {"t":"gender", "other":"m"|"f"|null}                        (any time, optional)
                  {"t":"ping", "c":<client ms>}                               (echoed back as pong)
                  {"t":"lab", ...}, {"t":"lab_rec", ...}                      the sound lab (lab.py, 18.12): processing on the
@@ -178,20 +180,21 @@ POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 VOICE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
 
-class BlueVoice:
-    """The translation read in Russian by BlueTTS (blue_tts.py --serve in $BLUE_PY), for a client that asks for it in
-    hello ("voice": {"f": "emma", "m": "adam"}); started at the first such client, one queue for all (17.12)."""
-    def __init__(self):
+class TtsWorker:
+    """The translation read in Russian by a TTS worker in its own Python (`script --serve`), for a client that asks for
+    it in hello ("voice": {...}); started at the first such client, one queue for all (BlueTTS 17.12, Silero 18.12).
+    The worker answers {"id", "pcm": base64 int16 16 kHz} per line. After a failure it stays off until a restart."""
+    def __init__(self, name, script, py_var, py_default, env=None):
+        self.name, self.script, self.py_var, self.py_default, self.env = name, script, py_var, py_default, env or {}
         self.p = None; self.lock = threading.Lock(); self.dead = ""
 
     def _start(self):
-        py = os.environ.get("BLUE_PY") or os.path.expanduser("~/Dev/assistant/.venv/bin/python")
-        env = dict(os.environ, BLUE_THREADS="2")
-        self.p = subprocess.Popen([py, os.path.join(HERE, "blue_tts.py"), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+        py = os.environ.get(self.py_var) or os.path.expanduser(self.py_default)
+        self.p = subprocess.Popen([py, os.path.join(HERE, self.script), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=dict(os.environ, **self.env))
         while True:
             line = self.p.stdout.readline()
-            if not line: raise RuntimeError("blue_tts did not start")
+            if not line: raise RuntimeError(f"{self.script} did not start")
             if json.loads(line).get("t") == "ready": return
 
     def say(self, text, voice):
@@ -203,13 +206,33 @@ class BlueVoice:
                 self.p.stdin.write(json.dumps({"id": 1, "text": text, "voice": voice, "lang": "ru"}, ensure_ascii=False) + "\n")
                 self.p.stdin.flush()
                 while True:
-                    j = json.loads(self.p.stdout.readline())
-                    if j.get("id") == 1: return j.get("pcm")
+                    line = self.p.stdout.readline()
+                    if not line: raise RuntimeError(f"{self.script} stopped")
+                    j = json.loads(line)
+                    if j.get("id") == 1:                              # {"err"} for one phrase: no voice, still on
+                        if j.get("err"): print(f"{self.name} voice: {j['err'][:200]}", flush=True)
+                        return j.get("pcm")
             except Exception as e:
-                self.dead = str(e)[:200]; print(f"blue voice off: {self.dead}", flush=True); return None
+                self.dead = str(e)[:200]; print(f"{self.name} voice off: {self.dead}", flush=True); return None
 
 
-BLUE = BlueVoice()
+BLUE = TtsWorker("blue", "blue_tts.py", "BLUE_PY", "~/Dev/assistant/.venv/bin/python", {"BLUE_THREADS": "2"})
+# Silero v5_6_ru (T-737, 18.12): Igor's choice for the Russian voice; CC BY-NC 4.0, non-commercial use only
+SILERO = TtsWorker("silero", "silero_tts.py", "SILERO_PY", "~/Dev/assistant/.venv-silero/bin/python", {"SILERO_THREADS": "2"})
+RU_VOICE = os.environ.get("TIRGUM_RU_VOICE", "silero")           # "silero" (default) or "blue" (the voice of 17.12)
+SILERO_VOICE = {"f": os.environ.get("TIRGUM_SILERO_F", "xenia"), "m": os.environ.get("TIRGUM_SILERO_M", "aidar")}
+
+
+def ru_voice(text, gender, voices):
+    """The Russian `text` read in the voice for `gender` ("f"/"m"): Silero, or BlueTTS when TIRGUM_RU_VOICE=blue or
+    Silero is off. `voices` are the client's BlueTTS names. Returns (pcm base64 or None, engine, voice)."""
+    if RU_VOICE != "blue" and not SILERO.dead:
+        pcm = SILERO.say(text, SILERO_VOICE[gender])
+        if pcm is not None or not SILERO.dead: return pcm, "silero", SILERO_VOICE[gender]
+    voice = voices.get(gender) or voices.get("f") or voices.get("m")
+    return BLUE.say(text, voice), "blue", voice
+
+
 SESSIONS = {}
 IDS = itertools.count(1)
 
@@ -307,13 +330,13 @@ async def handler(ws):
         busy = False
 
     async def speak(cid, ru):
-        voice = voices.get("f") if sess is not None and sess.ph.other == "f" else voices.get("m") or voices.get("f")
+        gender = "f" if (sess is not None and sess.ph.other == "f") or not voices.get("m") else "m"
         t0 = time.time()
-        pcm = await loop.run_in_executor(VOICE_POOL, BLUE.say, ru, voice)
+        pcm, engine, voice = await loop.run_in_executor(VOICE_POOL, ru_voice, ru, gender, voices)
         if pcm:
             await send_json({"t": "voice", "id": cid, "sr": 16000, "pcm": pcm})
             if sess is not None and sess.lab.aec: sess.lab.voice(np.frombuffer(base64.b64decode(pcm), "<i2"))
-        if sess is not None: sess.note(t="voice", id=cid, voice=voice, ok=bool(pcm), ms=round((time.time() - t0) * 1000))
+        if sess is not None: sess.note(t="voice", id=cid, engine=engine, voice=voice, ok=bool(pcm), ms=round((time.time() - t0) * 1000))
 
     hb = asyncio.create_task(heartbeat())
     try:
