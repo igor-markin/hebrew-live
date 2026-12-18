@@ -10,6 +10,8 @@ client -> server
                  read by BlueTTS and sent as {"t":"voice", "id":n, "sr":16000, "pcm":<base64 int16>} (17.12)
                  {"t":"gender", "other":"m"|"f"|null}                        (any time, optional)
                  {"t":"ping", "c":<client ms>}                               (echoed back as pong)
+                 {"t":"lab", ...}, {"t":"lab_rec", ...}                      the sound lab (lab.py, 18.12): processing on the
+                                                                             Mac, pause and join switched live; A/B probes
 server -> client (JSON text frames)
   {"t":"ready", "session":id, "mt_device":...}     models loaded, audio is welcome
   {"t":"busy", "msg":...}                           no room for one more session (memory or the session limit)
@@ -19,9 +21,12 @@ server -> client (JSON text frames)
                                                     draft translation (new in 0.2: "ru"; may be "")
   {"t":"final", "id":n, "he":..., "ru":..., "t_voice_end":epoch, "t_ru":epoch, "reason":..., "state":..., "audio_s":[a, b]}
                                                     a phrase is over: shown once, as a line, never changed after
+                                                    (with "asr": "whisper" also "he_draft": zipformer's Hebrew)
   {"t":"card", "id":n, "he":..., "ru":..., "closed":bool, "final":bool, "reason":..., "state":...}
                                                     (new, optional) the phrase `id` as it is now, every time its Hebrew
-                                                    or its translation changes; "final": true comes with its `final`
+                                                    or its translation changes; "final": true comes with its `final`;
+                                                    a closed one carries "lag": s since its last word reached the Mac
+  {"t":"lab", ...}                                  once a second after a client's `lab` frame: see lab.py
   {"t":"err", "msg":...}
 
 Phrases (phrases.py, append_live.py): the logic of Hebrew Live for Android 0.35.0's live screen, moved to the Mac. The
@@ -59,7 +64,7 @@ Access: only requests that Tailscale Serve marks with a Tailscale-User-Login lis
 (comma-separated) or in allow.txt next to this file. `--dev` also lets in requests without the header (tests on
 the Mac itself).
 """
-import argparse, asyncio, collections, concurrent.futures, http, itertools, json, os, re, subprocess, sys, threading, time, wave
+import argparse, asyncio, base64, collections, concurrent.futures, http, itertools, json, os, re, subprocess, sys, threading, time, wave
 
 import numpy as np
 import websockets
@@ -67,7 +72,7 @@ from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import xl_worker  # noqa: E402  (shares the recognizer settings, MT and the pause detector with the panel)
-import admin, clause_mt, final_asr, foreign, phrases, terms  # noqa: E402
+import admin, clause_mt, final_asr, foreign, lab, phrases, terms  # noqa: E402
 
 PORT = int(os.environ.get("TIRGUM_PORT", "8770"))
 MAX_SESSIONS = int(os.environ.get("TIRGUM_MAX_SESSIONS", "4"))
@@ -224,6 +229,13 @@ class Session:
         self.ph = phrases.Phrases(MODELS.rec, MODELS.asr_lock, MODELS.translator, self.out.append, self.note, mode=mode,
                                  foreign=MODELS.foreign, final=MODELS.final)
         if other is not None: self.ph.set_other(other, "start")
+        self.lab = lab.Lab(self.note, os.path.join(REC_DIR, "lab"))
+
+    def set_lab(self, d):
+        """A `lab` frame: the Mac's processing (lab.Lab) and this session's pause and join."""
+        self.lab.set(d)
+        num = lambda k: d[k] if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool) else None
+        if num("pause") is not None or num("join") is not None: self.ph.set_timing(num("pause"), num("join"))
 
     def note(self, **d):
         d.setdefault("ts", time.time()); self.log.write(json.dumps(d, ensure_ascii=False) + "\n"); self.log.flush()
@@ -231,7 +243,9 @@ class Session:
     def audio(self, pcm):
         """Runs in the pool (never two at once for one session): recognize, translate, return events to send."""
         self.wav.writeframes(pcm); self.samples += len(pcm) // 2
-        self.ph.audio(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0)
+        self.ph.audio(self.lab.run(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768.0))
+        st = self.lab.stat()
+        if st is not None: st.update(pause=self.ph.pause, join=self.ph.live.join); self.out.append(st)
         out, self.out[:] = list(self.out), []
         return out
 
@@ -242,6 +256,7 @@ class Session:
 
     def close(self):
         self.note(t="stop", audio_s=self.samples / RATE)
+        self.lab.close()
         self.wav.close(); self.log.close()
 
 
@@ -270,6 +285,7 @@ async def handler(ws):
     sess = None; loop = asyncio.get_running_loop(); pending = collections.deque(); busy = False
     other = None                                    # the other side's gender as the client set it ("m", "f" or None)
     voices = {}                                     # BlueTTS voices the client asked for: the translation read in Russian
+    lab_wanted = {}                                 # the sound lab's last frame, for a session not yet started
 
     async def heartbeat():
         while True:
@@ -294,7 +310,9 @@ async def handler(ws):
         voice = voices.get("f") if sess is not None and sess.ph.other == "f" else voices.get("m") or voices.get("f")
         t0 = time.time()
         pcm = await loop.run_in_executor(VOICE_POOL, BLUE.say, ru, voice)
-        if pcm: await send_json({"t": "voice", "id": cid, "sr": 16000, "pcm": pcm})
+        if pcm:
+            await send_json({"t": "voice", "id": cid, "sr": 16000, "pcm": pcm})
+            if sess is not None and sess.lab.aec: sess.lab.voice(np.frombuffer(base64.b64decode(pcm), "<i2"))
         if sess is not None: sess.note(t="voice", id=cid, voice=voice, ok=bool(pcm), ms=round((time.time() - t0) * 1000))
 
     hb = asyncio.create_task(heartbeat())
@@ -303,6 +321,7 @@ async def handler(ws):
             if isinstance(msg, (bytes, bytearray)):
                 if sess is None:
                     sess = Session(sid, device, mode, send_json, other); SESSIONS[sid] = sess
+                    if lab_wanted: sess.set_lab(lab_wanted)
                     print(f"session {sid} {device} {mode} start", flush=True)
                 pending.append(bytes(msg[: len(msg) // 2 * 2]))
                 if not busy:
@@ -316,6 +335,11 @@ async def handler(ws):
                 if "other_gender" in d: other = d["other_gender"] if d["other_gender"] in ("m", "f") else None
                 if isinstance(d.get("voice"), dict): voices = {g: str(v)[:20] for g, v in d["voice"].items() if g in ("f", "m")}
                 await send_json({"t": "ready", "session": sid, "mt_device": MODELS.mt_name})
+            elif d.get("t") == "lab":
+                lab_wanted.update(d)
+                if sess is not None: await loop.run_in_executor(POOL, sess.set_lab, d)
+            elif d.get("t") == "lab_rec" and sess is not None:
+                sess.lab.record(d.get("name", "probe"), d.get("s", 10))
             elif d.get("t") == "gender":
                 other = d.get("other") if d.get("other") in ("m", "f") else None
                 if sess is not None: sess.ph.set_other(other)
