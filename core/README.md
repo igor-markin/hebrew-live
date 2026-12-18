@@ -17,6 +17,7 @@ Hebrew → Russian on my own devices: phone and Mac, no cloud. Everything is com
 | `test_client.py` | Sends a WAV to the server as a phone would |
 | `admin.py`, `admin.html` | The admin page (`/admin`): status, pause/restart/stop, settings, recorded calls |
 | `blue_tts.py` | Hebrew TTS in my voice (runs in a separate Python, `$BLUE_PY`) |
+| `silero_tts.py`, `setup-silero.sh` | The Russian voice (Silero v5_6_ru, xenia / aidar by the other side's gender; CC BY-NC 4.0, non-commercial) in a separate Python (`$SILERO_PY`); `TIRGUM_RU_VOICE=blue` brings back BlueTTS, which is also used when Silero fails |
 | `webaec.py`, `resamp.py`, `dfn_worker.py`, `biquad.c` | AEC/APM, resampling, DeepFilterNet worker, hum notch |
 
 Not in the repository (see `.gitignore`): `models/`, `voices/` (my voice clone), `presets/`, recordings and every WAV
